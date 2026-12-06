@@ -13,19 +13,30 @@ import { goNextPhase } from "../events/playerEvents";
 import {ALL_KEYWORDS, KeywordTrigger} from "../cards/Keywords";
 import { Server } from "socket.io";
 import axios from "axios";
+import { ltbApiBase } from "./ltb.util";
 
 export const STARTING_HAND_SIZE = 6;
 
-export const fetchToolboxDeckById = async ({ deckId }: { deckId: string }) => {
+export const fetchToolboxDeckById = async ({
+  deckId,
+  authorization,
+}: {
+  deckId: string;
+  authorization?: string;
+}) => {
   try {
-    const response = await axios.get(`https://legionstoolbox.com/index.php/wp-json/lraw/v1/decks?deck=${deckId}`, {
-      headers: {
-        'User-Agent': 'Legions-Battleground-Server/1.0.0',
-        'Accept': '*/*',
-        'Cache-Control': 'no-cache',
-        "Accept-Encoding": "gzip, deflate, br",
-        "Connection": "keep-alive"
-      },
+    const headers: Record<string, string> = {
+      'User-Agent': 'Legions-Battleground-Server/1.0.0',
+      'Accept': '*/*',
+      'Cache-Control': 'no-cache',
+      "Accept-Encoding": "gzip, deflate, br",
+      "Connection": "keep-alive"
+    };
+    if (authorization) {
+      headers.Authorization = authorization;
+    }
+    const response = await axios.get(`${ltbApiBase()}/decks?deck=${encodeURIComponent(deckId)}`, {
+      headers,
       timeout: 10000 // 10 second timeout
     });
 

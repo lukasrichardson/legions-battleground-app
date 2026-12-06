@@ -5,6 +5,7 @@ import JoinRoomModal from "./components/Modals/JoinRoomModal";
 import Home from "./Home";
 import HelpModal from "./components/Modals/HelpModal";
 import PreviewDeckModal from "./components/Modals/PreviewDeckModal";
+import DevToolboxConnect from "./components/DevToolboxConnect";
 import { SessionProvider } from 'next-auth/react';
 import axios from 'axios';
 import { useRouter } from 'next/navigation';
@@ -20,7 +21,7 @@ function Page() {
         <DndProvider backend={HTML5Backend}>
         <main className={"relative flex flex-col justify-center items-center h-screen w-screen"}>
           <Home />
-          {process.env.NODE_ENV === "development" && <div className='dev-tools fixed flex flex-col left-0 top-0 bg-white'>
+          {process.env.NODE_ENV === "development" && <div className='dev-tools fixed flex flex-col gap-2 left-0 top-0 z-50 bg-white p-2 max-w-xs'>
             <button
               onClick={async () => {
                 //create test game quickly
@@ -44,6 +45,7 @@ function Page() {
             >
               Create Test Game
             </button>
+            <DevToolboxConnect />
           </div>}
           <CreateRoomModal />
           <JoinRoomModal />

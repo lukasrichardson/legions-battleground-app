@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import axios from'axios';
 import { MongoClient, ServerApiVersion } from 'mongodb';
 const uri = process.env.MONGO_URL || "your-mongodb-connection-string-here";
@@ -28,8 +29,8 @@ const connect = async () => {
 
 const main = async () => {
   const dbClient = await connect();
-  // const url = "https://legionstoolbox.com/index.php/wp-json/lraw/v1/cards/main";
-  const url = "https://legionstoolbox.com/index.php/wp-json/lraw/v1/cards/get-cards";
+  const ltbApiBase = (process.env.LTB_API_BASE || "https://api.legionstoolbox.com/wp-json/lraw/v1").replace(/\/$/, "");
+  const url = `${ltbApiBase}/cards/get-cards`;
   axios.get(url)
     .then(async response => {
       const cards = response.data;

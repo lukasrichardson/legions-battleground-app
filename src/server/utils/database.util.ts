@@ -24,6 +24,10 @@ export const connectToDatabase = async (): Promise<MongoClient> => {
   try {
     await client.connect();
     await client.db("admin").command({ ping: 1 });
+    await client.db("legions_battleground_db").collection("users").createIndex(
+      { oauthId: 1 },
+      { unique: true, name: "users_oauthId_unique" }
+    );
     console.log("Connected to MongoDB for game utilities");
     return client;
   } catch (error) {

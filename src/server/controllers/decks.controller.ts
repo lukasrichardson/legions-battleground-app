@@ -44,7 +44,7 @@ export default function decksController(app: ExpressApp) {
 
   app.patch("/api/decks/:deckId", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     const db = getDatabase();
-    const deckId = req.params.deckId;
+    const deckId = Array.isArray(req.params.deckId) ? req.params.deckId[0] : req.params.deckId;
     if (!deckId) return res.status(400).send("Deck ID is required");
     
     // Check if deck exists and belongs to user
@@ -83,8 +83,9 @@ export default function decksController(app: ExpressApp) {
       const db = getDatabase();
       
       // Check if deck with same deckId
+      const deckId = Array.isArray(req.params.deckId) ? req.params.deckId[0] : req.params.deckId;
       const existingDeck: DeckResponse = await db.collection<DeckResponse>("decks").findOne({ 
-        _id: new ObjectId(req.params.deckId),
+        _id: new ObjectId(deckId),
       });
       if (!existingDeck) {
         return res.status(409).json({ 
@@ -250,7 +251,7 @@ export default function decksController(app: ExpressApp) {
 
   app.delete("/api/decks/:deckId", requireAuth,  async (req: AuthenticatedRequest, res: Response) => {
     const db = getDatabase();
-    const deckId = req.params.deckId;
+    const deckId = Array.isArray(req.params.deckId) ? req.params.deckId[0] : req.params.deckId;
     if (!deckId) return res.status(400).send("Deck ID is required");
     const result = await db.collection("decks").deleteOne({ 
       _id: new ObjectId(deckId),

@@ -9,6 +9,8 @@ import { Input } from "@/client/ui/input";
 import { Card, CardContent } from "@/client/ui/card";
 import { useAuth } from "@/client/hooks/useAuth";
 import CardImage from "../Card/CardImage";
+import { parseToolboxDeckId } from "@/shared/parseToolboxDeckId";
+import { LtbConnectionStatus } from "@/shared/interfaces/LtbUser";
 
 interface ToolboxCard {
   qty: number,
@@ -28,23 +30,52 @@ interface ToolboxDeck {
 
 const ModalConstants = {
   LoadingText: "Loading...",
-  DeckIdLabelText: "Toolbox Deck ID",
-  HelpBlurb: "Deck IDs can be found in the URL when editing a deck on the",
+  DeckIdLabelText: "Toolbox deck ID or URL",
+  HelpBlurb: "Connect your Toolbox account first. Toolbox only returns decks owned by that account. Deck IDs are the digits after deck= in the URL while editing a deck on the",
   HelpLinkText: "Legions ToolBox Website",
   TitleText: "Import Deck from Toolbox",
+  ConnectTitleText: "Connect Legions Toolbox Account",
   GeneratePreviewText: "Generate Preview",
   ImportButtonText: "Import Deck To Battleground",
+}
+
+function messageFromUnknown(err: unknown, fallback: string): string {
+  if (axios.isAxiosError(err)) {
+    const data = err.response?.data;
+    if (typeof data === "string" && data.trim()) return data;
+    if (data && typeof data === "object" && "message" in data && typeof (data as { message?: unknown }).message === "string") {
+      return (data as { message: string }).message;
+    }
+    return err.message || fallback;
+  }
+  if (err instanceof Error) return err.message;
+  return fallback;
+}
+
+function isApiError(err: unknown, status: number, code: string): boolean {
+  return axios.isAxiosError(err)
+    && err.response?.status === status
+    && !!err.response.data
+    && typeof err.response.data === "object"
+    && (err.response.data as { error?: string }).error === code;
 }
 
 export default function PreviewDeckModal() {
   const router = useRouter();
   const dispatch = useAppDispatch();
   const modalsState = useAppSelector((state) => state.modalsState);
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, isLoading: authLoading } = useAuth();
   const { importDeckModalOpen } = modalsState;
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [deckId, setDeckId] = useState("");
   const [loading, setLoading] = useState(false);
+  const [statusLoading, setStatusLoading] = useState(false);
+  const [ltbStatus, setLtbStatus] = useState<LtbConnectionStatus | "loading">("loading");
+  const [ltbLogin, setLtbLogin] = useState("");
+  const [loginInput, setLoginInput] = useState("");
+  const [passwordInput, setPasswordInput] = useState("");
+  const [editingLogin, setEditingLogin] = useState(false);
   const [deck, setDeck] = useState<ToolboxDeck | null>(null);
   const [warriors, setWarriors] = useState<ToolboxCard[] | null>(null);
   const [unifieds, setUnifieds] = useState<ToolboxCard[] | null>(null);
@@ -54,11 +85,75 @@ export default function PreviewDeckModal() {
   const [realm, setRealm] = useState<ToolboxCard | null>(null);
   const [synergy, setSynergy] = useState<ToolboxCard | null>(null);
 
+  const handleConnect = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setLoading(true);
+    setError("");
+    setNotice("");
+    try {
+      const res = await axios.post("/api/ltb/connect", { login: loginInput.trim() });
+      setLtbLogin(res.data.ltbLogin || loginInput.trim());
+      setLtbStatus("pending");
+      setEditingLogin(false);
+      setPasswordInput("");
+      setNotice(res.data.message || "Check the email on your Legions Toolbox account for an application password.");
+    } catch (err: unknown) {
+      setError(messageFromUnknown(err, "Could not request an application password."));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const handleResend = async () => {
+    if (!ltbLogin) {
+      setEditingLogin(true);
+      return;
+    }
+    setLoading(true);
+    setError("");
+    setNotice("");
+    try {
+      const res = await axios.post("/api/ltb/connect", { login: ltbLogin });
+      setLtbStatus("pending");
+      setNotice(res.data.message || "Check the email on your Legions Toolbox account for an application password.");
+    } catch (err: unknown) {
+      setError(messageFromUnknown(err, "Could not request an application password."));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const handleVerify = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setLoading(true);
+    setError("");
+    setNotice("");
+    try {
+      const res = await axios.post("/api/ltb/verify", { applicationPassword: passwordInput });
+      setLtbStatus("connected");
+      setLtbLogin(res.data.ltbLogin || ltbLogin);
+      setPasswordInput("");
+      setEditingLogin(false);
+      setNotice("");
+    } catch (err: unknown) {
+      setError(messageFromUnknown(err, "Could not verify the application password."));
+    } finally {
+      setLoading(false);
+    }
+  }
+
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setLoading(true);
+    setError("");
+    const parsedDeckId = parseToolboxDeckId(deckId);
+    if (!parsedDeckId) {
+      setError("Enter a deck ID or a Legions Toolbox deck URL.");
+      setLoading(false);
+      return;
+    }
     try {
-      const res = await axios.get(`/api/toolboxDecks/${deckId}`);
+      const res = await axios.get(`/api/toolboxDecks/${encodeURIComponent(parsedDeckId)}`);
       if (!res.data.id) throw new Error("Deck not found");
       const deckToSet: ToolboxCard[] = [];
       Object.values(res.data.cards_in_deck as ToolboxCard[]).forEach((card: ToolboxCard) => {
@@ -88,16 +183,15 @@ export default function PreviewDeckModal() {
       setLoading(false);
       setError("");
     } catch (err: unknown) {
-      if (axios.isAxiosError(err)) {
-        // Axios error: response may contain server error details
-        setError("Error: " + (err.response?.data ?? err.message));
-      } else if (err instanceof Error) {
-        console.log("err from preview deck", err.message);
-        setError("Error: " + err.message);
-      } else {
-        console.log("err from preview deck", err);
-        setError("Error: An Error Occurred, try again");
+      if (isApiError(err, 401, "ltb_credentials_rejected")) {
+        setLtbStatus("invalid");
+        setDeck(null);
       }
+      if (isApiError(err, 409, "ltb_not_connected")) {
+        setLtbStatus("none");
+        setDeck(null);
+      }
+      setError(messageFromUnknown(err, "An error occurred, try again"));
       setLoading(false);
     }
   }
@@ -108,6 +202,7 @@ export default function PreviewDeckModal() {
     HelpBlurb,
     HelpLinkText,
     TitleText,
+    ConnectTitleText,
     GeneratePreviewText,
     ImportButtonText,
   } = ModalConstants;
@@ -143,25 +238,141 @@ export default function PreviewDeckModal() {
       dispatch(closeImportDeckModal());
       setError("");
     } catch (err: unknown) {
-      if (axios.isAxiosError(err)) {
-        // Axios error: response may contain server error details
-        setError("Error importing deck: " + (err.response?.data ?? err.message));
-      } else if (err instanceof Error) {
-        // Generic JS Error
-        setError("Error importing deck: " + err.message);
-      } else {
-        setError("Error importing deck: An unknown error occurred");
-      }
+      setError("Error importing deck: " + messageFromUnknown(err, "An unknown error occurred"));
       return;
     }
 
   }
 
-  const renderModalContent = () => (
+  const renderAlert = (message: string, tone: "error" | "notice") => (
+    <div className={tone === "error"
+      ? "bg-red-500/20 border border-red-500/30 rounded-xl p-4"
+      : "bg-blue-500/20 border border-blue-500/30 rounded-xl p-4"}>
+      <p className={tone === "error" ? "text-red-300 text-sm font-medium" : "text-blue-100 text-sm font-medium"}>{message}</p>
+    </div>
+  );
+
+  const renderLoginForm = () => (
+    <div className="w-full max-w-2xl mx-auto">
+      <div className="text-center mb-6">
+        <p className="text-gray-300 text-base max-w-md mx-auto leading-relaxed">
+          Enter the username or email on your Legions Toolbox account. Toolbox will email an application password. That password is not your Toolbox account password.
+        </p>
+      </div>
+      <Card className="bg-white/10 border-white/20 backdrop-blur-sm shadow-2xl">
+        <CardContent className="p-6 sm:p-8">
+          <form onSubmit={handleConnect} className="space-y-6">
+            <div className="space-y-3">
+              <label className="block text-sm font-semibold text-white">Toolbox username or email</label>
+              <Input
+                type="text"
+                value={loginInput}
+                onChange={(e) => setLoginInput(e.target.value)}
+                placeholder="username or email"
+                name="ltbLogin"
+                autoComplete="username"
+                autoFocus
+                className="bg-white/10 border-white/20 text-white placeholder:text-gray-400 focus:border-blue-500 focus:ring-blue-500/20 h-12 transition-all duration-200"
+                required
+              />
+            </div>
+            {error && renderAlert(error, "error")}
+            {notice && renderAlert(notice, "notice")}
+            <Button
+              type="submit"
+              className="w-full bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 text-white font-semibold py-4 text-base rounded-xl shadow-lg hover:shadow-xl transition-all duration-200"
+              disabled={loading}
+            >
+              Email application password
+            </Button>
+          </form>
+        </CardContent>
+      </Card>
+    </div>
+  );
+
+  const renderPasswordForm = () => (
+    <div className="w-full max-w-2xl mx-auto">
+      <div className="text-center mb-6">
+        <p className="text-gray-300 text-base max-w-md mx-auto leading-relaxed">
+          {ltbStatus === "invalid"
+            ? "The application password was rejected or revoked. Enter a new one, or request another email."
+            : `Check the email for ${ltbLogin}. Enter the application password from that message. It is not your Toolbox account password.`}
+        </p>
+      </div>
+      <Card className="bg-white/10 border-white/20 backdrop-blur-sm shadow-2xl">
+        <CardContent className="p-6 sm:p-8">
+          <form onSubmit={handleVerify} className="space-y-6">
+            <div className="space-y-3">
+              <label className="block text-sm font-semibold text-white">Application password</label>
+              <Input
+                type="password"
+                value={passwordInput}
+                onChange={(e) => setPasswordInput(e.target.value)}
+                placeholder="Password from the Toolbox email"
+                name="applicationPassword"
+                autoComplete="off"
+                autoFocus
+                className="bg-white/10 border-white/20 text-white placeholder:text-gray-400 focus:border-blue-500 focus:ring-blue-500/20 h-12 transition-all duration-200"
+                required
+              />
+            </div>
+            {error && renderAlert(error, "error")}
+            {notice && renderAlert(notice, "notice")}
+            <Button
+              type="submit"
+              className="w-full bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 text-white font-semibold py-4 text-base rounded-xl shadow-lg hover:shadow-xl transition-all duration-200"
+              disabled={loading}
+            >
+              Connect account
+            </Button>
+            <div className="flex flex-col sm:flex-row gap-3">
+              <Button
+                type="button"
+                onClick={handleResend}
+                disabled={loading}
+                className="flex-1 bg-white/10 hover:bg-white/20 text-white font-medium py-3 rounded-xl"
+              >
+                Email a new password
+              </Button>
+              <Button
+                type="button"
+                onClick={() => {
+                  setEditingLogin(true);
+                  setError("");
+                  setNotice("");
+                  setLoginInput(ltbLogin);
+                }}
+                disabled={loading}
+                className="flex-1 bg-white/10 hover:bg-white/20 text-white font-medium py-3 rounded-xl"
+              >
+                Use a different account
+              </Button>
+            </div>
+          </form>
+        </CardContent>
+      </Card>
+    </div>
+  );
+
+  const renderModalContent = () => {
+    if (!isAuthenticated) {
+      return (
+        <div className="w-full max-w-2xl mx-auto text-center">
+          <p className="text-gray-300">Sign in to connect a Legions Toolbox account and import decks.</p>
+        </div>
+      );
+    }
+    if (editingLogin || ltbStatus === "none") return renderLoginForm();
+    if (ltbStatus === "pending" || ltbStatus === "invalid") return renderPasswordForm();
+    return renderDeckForm();
+  }
+
+  const renderDeckForm = () => (
     <div className="w-full max-w-2xl mx-auto">
       {/* Header inside content */}
       <div className="text-center mb-6">
-        <p className="text-gray-300 text-base max-w-md mx-auto leading-relaxed">Paste a deck ID to fetch and preview your deck before importing.</p>
+        <p className="text-gray-300 text-base max-w-md mx-auto leading-relaxed">Paste a deck ID or deck URL to fetch and preview your deck before importing.</p>
       </div>
 
       {/* Form Card */}
@@ -174,7 +385,7 @@ export default function PreviewDeckModal() {
                 type="text"
                 value={deckId}
                 onChange={(e) => setDeckId(e.target.value)}
-                placeholder="4938"
+                placeholder="4938 or a deck URL"
                 name="deckId"
                 autoComplete="on"
                 autoFocus
@@ -185,7 +396,7 @@ export default function PreviewDeckModal() {
                 <p className="text-sm text-gray-300">
                   {HelpBlurb} {" "}
                   <a
-                    href="https://legionstoolbox.com/my-decks"
+                    href="https://legionstoolbox.com/decks"
                     target="_blank"
                     className="text-blue-400 hover:text-blue-300 underline font-medium transition-colors duration-200"
                   >
@@ -196,16 +407,7 @@ export default function PreviewDeckModal() {
             </div>
 
             {/* Error Display */}
-            {error && (
-              <div className="bg-red-500/20 border border-red-500/30 rounded-xl p-4">
-                <div className="flex items-center space-x-2">
-                  <svg className="w-5 h-5 text-red-400 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
-                    <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
-                  </svg>
-                  <p className="text-red-300 text-sm font-medium">{error}</p>
-                </div>
-              </div>
-            )}
+            {error && renderAlert(error, "error")}
 
             <Button
               type="submit"
@@ -263,8 +465,15 @@ export default function PreviewDeckModal() {
   useEffect(() => {
     return () => {
       setError("");
+      setNotice("");
       setDeckId("");
+      setLoginInput("");
+      setPasswordInput("");
+      setEditingLogin(false);
       setLoading(false);
+      setStatusLoading(false);
+      setLtbStatus("loading");
+      setLtbLogin("");
       setDeck(null);
       setWarriors(null);
       setUnifieds(null);
@@ -275,6 +484,34 @@ export default function PreviewDeckModal() {
       setSynergy(null);
     }
   }, [importDeckModalOpen])
+
+  useEffect(() => {
+    if (!importDeckModalOpen || authLoading) return;
+    if (!isAuthenticated) {
+      setLtbStatus("none");
+      setStatusLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setStatusLoading(true);
+    axios.get("/api/ltb/status")
+      .then((res) => {
+        if (cancelled) return;
+        setLtbStatus(res.data.status ?? "none");
+        setLtbLogin(res.data.ltbLogin ?? "");
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setLtbStatus("none");
+        setError(messageFromUnknown(err, "Could not check the Toolbox connection."));
+      })
+      .finally(() => {
+        if (!cancelled) setStatusLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [importDeckModalOpen, isAuthenticated, authLoading]);
   return (
     <Modal
       open={importDeckModalOpen !== false}
@@ -287,7 +524,7 @@ export default function PreviewDeckModal() {
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
               </svg>
             </div>
-            <span className="text-xl font-bold text-white">{TitleText}</span>
+            <span className="text-xl font-bold text-white">{(ltbStatus === "connected" && !editingLogin) ? TitleText : ConnectTitleText}</span>
           </div>
           <button
             onClick={() => dispatch(closeImportDeckModal())}
@@ -299,7 +536,7 @@ export default function PreviewDeckModal() {
           </button>
         </div>
       }
-      modalContent={loading ? renderLoading() : renderModalContent()}
+      modalContent={(loading || statusLoading || authLoading || ltbStatus === "loading") ? renderLoading() : renderModalContent()}
     />
   )
 }

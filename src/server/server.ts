@@ -24,7 +24,7 @@ connectToDatabase().then(() => {
   
     const app = express();
     app.use(cors());
-    app.use(cookieParser());
+    app.use(cookieParser(process.env.NEXTAUTH_SECRET));
     app.use(bodyParser.json({ limit: "10mb" }));
   
     const httpServer = createServer(app);

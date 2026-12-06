@@ -1,12 +1,51 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import axios from "axios";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/client/ui/card";
 import CreateDeckModal from "../components/Modals/CreateDeckModal";
-import { useAppDispatch } from "@/client/redux/hooks";
+import { useAppDispatch, useAppSelector } from "@/client/redux/hooks";
 import { openImportDeckModal } from "@/client/redux/modalsSlice";
+import { LtbConnectionStatus } from "@/shared/interfaces/LtbUser";
 
 export default function DecksPageHeader() {
   const dispatch = useAppDispatch();
+  const importDeckModalOpen = useAppSelector((state) => state.modalsState.importDeckModalOpen);
   const [createDeckModalOpen, setCreateDeckModalOpen] = useState(false);
+  const [ltbStatus, setLtbStatus] = useState<LtbConnectionStatus>("none");
+  const [ltbLogin, setLtbLogin] = useState<string | null>(null);
+  const [disconnecting, setDisconnecting] = useState(false);
+  const [disconnectError, setDisconnectError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    axios.get("/api/ltb/status")
+      .then((res) => {
+        if (cancelled) return;
+        setLtbStatus(res.data.status ?? "none");
+        setLtbLogin(res.data.ltbLogin ?? null);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setLtbStatus("none");
+        setLtbLogin(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [importDeckModalOpen]);
+
+  const handleDisconnect = async () => {
+    setDisconnecting(true);
+    setDisconnectError("");
+    try {
+      await axios.delete("/api/ltb/disconnect");
+      setLtbStatus("none");
+      setLtbLogin(null);
+    } catch {
+      setDisconnectError("Could not disconnect the Toolbox account. Try again.");
+    } finally {
+      setDisconnecting(false);
+    }
+  }
 
   const handleCreateDeck = () => {
     setCreateDeckModalOpen(true);
@@ -26,6 +65,22 @@ export default function DecksPageHeader() {
         <p className="text-sm sm:text-base text-gray-300 max-w-2xl mx-auto">
           Create and Edit your decks
         </p>
+        {ltbStatus === "connected" && ltbLogin && (
+          <div className="mt-3 flex flex-col items-center gap-1">
+            <div className="flex items-center justify-center gap-3 text-sm text-gray-300">
+              <span>Toolbox: {ltbLogin}</span>
+              <button
+                type="button"
+                onClick={handleDisconnect}
+                disabled={disconnecting}
+                className="text-blue-300 underline disabled:opacity-50"
+              >
+                {disconnecting ? "Disconnecting..." : "Disconnect"}
+              </button>
+            </div>
+            {disconnectError && <p className="text-red-300 text-xs">{disconnectError}</p>}
+          </div>
+        )}
       </div>
 
       {/* Action Cards */}
