@@ -23,6 +23,7 @@ export default function DecksPageHeader() {
   const [disconnectError, setDisconnectError] = useState("");
 
   useEffect(() => {
+    if (importDeckModalOpen) return;
     let cancelled = false;
     axios.get("/api/ltb/status")
       .then((res) => {

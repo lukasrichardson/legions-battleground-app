@@ -2,14 +2,11 @@ import { Response } from "express";
 import axios from "axios";
 import { requireAuth, AuthenticatedRequest } from "../middleware/auth";
 import { ExpressApp } from "../interfaces/ExpressTypes";
-import type { ToolboxDeckResponse } from "../../shared/interfaces/DeckResponse";
-import { parseToolboxDeckId } from "../../shared/parseToolboxDeckId";
-import { encryptSecret, decryptSecret, stripAppPasswordSpaces } from "../utils/ltbCredentials.util";
-import { fetchToolboxDeckById, assertLtbHandshakeConfigured, ltbAuthorizationHeader, requestLtbApplicationPassword, verifyLtbCredentials } from "../utils/ltb.util";
+import { encryptSecret, stripAppPasswordSpaces } from "../utils/ltbCredentials.util";
+import { assertLtbHandshakeConfigured, requestLtbApplicationPassword, verifyLtbCredentials } from "../utils/ltb.util";
 import {
   clearLtbLink,
   getLtbUser,
-  markLtbCredentialsInvalid,
   saveConnectedLtbPassword,
   reserveLtbRequest,
   savePendingLtbLogin,
@@ -270,110 +267,4 @@ function refuseNonLocalDevRoute(req: AuthenticatedRequest, res: Response): boole
   if (isLocalToolboxRequest(req)) return false;
   res.status(404).json({ error: "not_found" });
   return true;
-}
-
-export async function sendAuthenticatedToolboxDeck(req: AuthenticatedRequest, res: Response) {
-  const rawDeckId = Array.isArray(req.params.deckId) ? req.params.deckId[0] : req.params.deckId;
-  const deck = await loadOwnedToolboxDeck(req, res, rawDeckId);
-  if (deck) return res.json(deck);
-}
-
-export async function loadOwnedToolboxDeck(req: AuthenticatedRequest, res: Response, input: unknown): Promise<ToolboxDeckResponse | undefined> {
-  const deckId = typeof input === "string" ? parseToolboxDeckId(input) : null;
-  if (!deckId || deckId.length > 100) {
-    return void res.status(400).json({
-      error: "invalid_deck_id",
-      message: "Enter a deck ID or a Legions Toolbox deck URL.",
-    });
-  }
-
-  const credentials = await resolveDeckCredentials(req, res);
-  if (!credentials) return;
-
-  let authorization: string;
-  try {
-    authorization = ltbAuthorizationHeader(credentials.login, decryptSecret(credentials.appPassword));
-  } catch {
-    console.error("Failed to read stored LTB application password");
-    return void res.status(500).json({
-      error: "ltb_unavailable",
-      message: "The stored Toolbox password could not be read. Connect the account again.",
-    });
-  }
-
-  try {
-    const deck = await fetchToolboxDeckById({ deckId, authorization });
-    if (!deck) {
-      return void res.status(404).send("Deck not found");
-    }
-    return deck;
-  } catch (err: unknown) {
-    const status = axiosStatus(err);
-    if (status === 401) {
-      await credentials.markInvalid();
-      return void res.status(401).json({
-        error: "ltb_credentials_rejected",
-        message: "Your Toolbox application password was rejected or revoked. Enter a new one to reconnect.",
-      });
-    }
-    if (status === 403) {
-      return void res.status(403).json({
-        error: "ltb_deck_not_owned",
-        message: "That deck is not on the connected Legions Toolbox account.",
-      });
-    }
-    if (status === 404) {
-      return void res.status(404).send("Deck not found");
-    }
-    return void res.status(502).json({ error: "ltb_unavailable", message: "Could not fetch this deck from Toolbox. Try again." });
-  }
-}
-
-async function resolveDeckCredentials(req: AuthenticatedRequest, res: Response): Promise<{
-  login: string;
-  appPassword: LtbAppPassword;
-  markInvalid: () => Promise<void>;
-} | null> {
-  if (req.user?.id) {
-    const user = await getLtbUser(req.user.id);
-    if (user?.ltbStatus !== "connected" || !user.ltbLogin || !user.ltbAppPassword) {
-      res.status(409).json({
-        error: "ltb_not_connected",
-        message: "Connect your Legions Toolbox account to import decks.",
-      });
-      return null;
-    }
-    return {
-      login: user.ltbLogin,
-      appPassword: user.ltbAppPassword,
-      markInvalid: async () => {
-        try {
-          await markLtbCredentialsInvalid(user);
-        } catch {
-          console.error("Failed to mark LTB credentials invalid");
-        }
-      },
-    };
-  }
-
-  if (isLocalToolboxRequest(req)) {
-    const session = readLtbDevSession(req);
-    if (session?.ltbStatus !== "connected" || !session.ltbLogin || !session.ltbAppPassword) {
-      res.status(409).json({
-        error: "ltb_not_connected",
-        message: "Connect your Legions Toolbox account from the localhost test panel.",
-      });
-      return null;
-    }
-    return {
-      login: session.ltbLogin,
-      appPassword: session.ltbAppPassword,
-      markInvalid: async () => {
-        writeLtbDevSession(res, { ...session, ltbStatus: "invalid" });
-      },
-    };
-  }
-
-  res.status(401).json({ error: "Authentication required" });
-  return null;
 }

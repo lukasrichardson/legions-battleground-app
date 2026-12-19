@@ -1,12 +1,13 @@
 import { copyPublishedDeck } from "../services/api/DeckPublicationService";
 import { ExpressApp } from "../interfaces/ExpressTypes";
-import { requireAuth, AuthenticatedRequest } from "../middleware/auth";
+import { optionalAuth, requireAuth, AuthenticatedRequest } from "../middleware/auth";
 import { Response } from "express";
 import { normalizeDeck, SPECIAL_DECK_FIELDS } from "@/shared/deckComposition";
 import { parseDeckUpdateInput, validateDeckCompositionByIds } from "../services/api/DeckValidationService";
 import { applyDeckJsonPatch, EditableDeckSnapshot } from "../services/api/DeckPatchService";
 import {
   createNewDeck,
+  importToolboxDeck,
   duplicateDeckById,
   getDeckById,
   getDecksForPlayer,
@@ -17,10 +18,31 @@ import {
   deleteDeckById
 } from "../services/api/DecksService";
 
+import { parseToolboxDeckId } from "@/shared/parseToolboxDeckId";
+import { isLocalToolboxRequest, readLtbDevSession, writeLtbDevSession } from "../utils/ltbDevSession.util";
+import { loadOwnedToolboxDeck, loadPlayerToolboxDeck } from "../services/api/ToolboxDeckService";
 import { deckErrorHandler, sendCreatedDeck } from "./deckResponses";
 import { DeckServiceError } from "../services/api/DeckServiceError";
 
 export default function decksController(app: ExpressApp) {
+  app.get("/api/toolboxDecks/:deckId", optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const id = parseToolboxDeckId(req.params.deckId.toString());
+    if (!id || id.length > 100) {
+      throw new DeckServiceError("invalid_input", "Enter a deck ID or a Legions Toolbox deck URL.");
+    }
+    if (req.user?.id) return res.json(await loadPlayerToolboxDeck(req.user, id));
+    if (!isLocalToolboxRequest(req)) return res.status(401).json({ error: "Authentication required" });
+
+    const session = readLtbDevSession(req);
+    return res.json(await loadOwnedToolboxDeck(id, session, () => {
+      if (session) writeLtbDevSession(res, { ...session, ltbStatus: "invalid" });
+    }));
+  });
+
+  app.post("/api/importDecks", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    return sendCreatedDeck(res, await importToolboxDeck(req.user!, req.body));
+  });
+
   app.get("/api/decks", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     const { legion } = req.query;
     const decks = req.query.view === "recent"
@@ -102,5 +124,5 @@ export default function decksController(app: ExpressApp) {
     await deleteDeckById(req.user!, deckId);
     return res.send({ success: true });
   });
-  app.use("/api/decks", deckErrorHandler);
+  app.use(["/api/decks", "/api/importDecks", "/api/toolboxDecks"], deckErrorHandler);
 }

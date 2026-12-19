@@ -19,6 +19,10 @@ function credentialKey(): Buffer {
   return key;
 }
 
+export function assertLtbCredentialKeyConfigured(): void {
+  credentialKey();
+}
+
 export function encryptSecret(plaintext: string): LtbAppPassword {
   const iv = randomBytes(12);
   const cipher = createCipheriv(ALGORITHM, credentialKey(), iv);

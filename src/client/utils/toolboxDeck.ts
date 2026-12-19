@@ -7,6 +7,6 @@ export async function fetchToolboxDeck(id: string, signal?: AbortSignal) {
 }
 
 export async function importToolboxDeck(id: string) {
-  const { data } = await http.post<{ id: string; _id: string }>("/api/importDecks", { id });
-  return data;
+  const { data } = await http.post<{ deck: { _id: string } }>("/api/importDecks", { id });
+  return data.deck;
 }

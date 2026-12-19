@@ -4,10 +4,8 @@ export interface ToolboxCard {
   id?: string | number;
   name?: string;
   code?: string;
-  image: string;
+  image?: string;
   thumb?: string;
-  type: string;
-  qty: number;
 }
 
 export interface ToolboxDeckResponse {
@@ -15,6 +13,7 @@ export interface ToolboxDeckResponse {
   name: string;
   subtitle?: string;
   legion: string;
+  /** One entry per copy in Toolbox order. */
   cards_in_deck: ToolboxCard[];
 }
 

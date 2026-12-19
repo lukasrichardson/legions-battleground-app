@@ -33,20 +33,37 @@ test("Toolbox cooldown, rejected email, ownership, revocation and disconnect", a
     }
     expect((await save("403")).status()).toBe(403);
     expect((await save("404")).status()).toBe(404);
-    expect((await save("401")).status()).toBe(401);
+    const imported = await save("4938");
+    expect(imported.status()).toBe(201);
+    const { deck } = await imported.json();
+    expect((await save("4938")).status()).toBe(409);
+
+    // Revoke access in the fake Toolbox only. Battleground still has its original saved link.
+    const revoke = await page.request.post(env.LTB_API_BASE + "/test/revoke");
+    expect(revoke.ok()).toBe(true);
+    expect((await page.request.get("/api/toolboxDecks/4938")).status()).toBe(401);
+    const saved = await page.request.get(`/api/decks/${deck._id}`);
+    expect(saved.status()).toBe(200);
+    expect((await saved.json()).cards_in_deck).toHaveLength(2);
     expect((await status()).status).toBe("invalid");
     expect((await save("4938")).status()).toBe(409);
-    expect(await db.collection("decks").countDocuments({ userId: account.oauthId, id: { $in: ["401", "403", "404", "4938"] } })).toBe(0);
+    expect(await db.collection("decks").countDocuments({ userId: account.oauthId, id: { $in: ["403", "404"] } })).toBe(0);
     expect((await page.request.delete("/api/ltb/disconnect", { headers })).status()).toBe(200);
     expect(await status()).toEqual({ status: "none", ltbLogin: null });
     expect((await connect()).status()).toBe(429);
   } finally {
-    await users.deleteOne(account);
-    await client.close();
+    try {
+      await db.collection("decks").deleteMany({ userId: account.oauthId, id: "4938" });
+      await users.deleteOne(account);
+    } finally {
+      await client.close();
+    }
   }
 });
 
 test("signed-out Toolbox panel uses a separate local session and preserves its cooldown", async ({ page }) => {
+  await page.goto("/?ui=classic");
+  await expect(page.getByRole("button", { name: "Connect Toolbox account" })).toBeVisible();
   const headers = await csrfHeaders(page);
   const connect = () => page.request.post("/api/ltb/dev/connect", { headers, data: { login: "owner@example.test" } });
   expect((await connect()).status()).toBe(200);

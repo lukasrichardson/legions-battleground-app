@@ -14,7 +14,7 @@ Legions Battleground is a full-stack TypeScript application for playing and prac
 - Runs structured and sandbox game modes, including mulligans, turn phases, dice rolls, action points, health, and card-effect sequences.
 - Synchronizes game actions and chat in real time with Socket.IO.
 - Provides OAuth sign-in through GitHub, Google, and Discord with user-specific deck libraries.
-- Imports public decks directly from [LegionsToolbox.com](https://legionstoolbox.com/) in the user's browser, then saves canonical Mongo card records for deck browsing, editing, duplication, deletion, and publishing.
+- Lets signed-in players connect [Legions Toolbox](https://legionstoolbox.com/decks), preview decks they own by ID or URL, and save local copies for editing, duplication, and publishing.
 - Supports drag-and-drop card movement, context menus, modifiers, targeting, cooldowns, and the game zones needed by the ruleset.
 - Includes responsive game and deck-building interfaces with card filtering and hover previews.
 
@@ -73,6 +73,8 @@ cp .env.example .env
 
 Fill in `MONGO_URL`, `MONGO_DB_NAME`, `NEXTAUTH_SECRET`, and any OAuth credentials in `.env`, then start the development server. The database name is explicit in every environment; use `test` locally and a separate name for staging or production.
 
+For Toolbox deck imports, configure `LTB_API_BASE`, `LTB_HANDSHAKE_SECRET`, and `LTB_CREDENTIAL_KEY` on the server. See [Toolbox configuration](./docs/security.md#legions-toolbox). The public card catalogue requires no Toolbox credentials.
+
 ## Deck card-reference migration
 
 Decks and published decks store card ObjectIds. To convert legacy embedded-card documents, run the dry run first; it refuses to write if any card cannot be resolved unambiguously.
@@ -111,7 +113,7 @@ docker run -p 3000:3000 --env-file .env legions-battleground
 
 ## Quality checks
 
-Run `npm run check` for lint (zero warnings), client/server type checks, and unit/API contract tests. The same command runs in CI on pull requests and pushes to `master`.
+Run `npm run check` for lint (zero warnings), client/server type checks, and unit/API contract tests. CI runs this command and the browser suite on pull requests targeting `master` or `develop` and on pushes to `master`.
 
 ```bash
 npm run lint

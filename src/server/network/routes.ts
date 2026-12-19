@@ -1,21 +1,19 @@
 import { DeckResponse } from '../../shared/interfaces/DeckResponse';
 import { ObjectId } from 'mongodb';
 import {Request, Response} from 'express';
-import { requireAuth, optionalAuth, AuthenticatedRequest } from '../middleware/auth';
+import { requireAuth, AuthenticatedRequest } from '../middleware/auth';
 import { requireBanlistAdmin } from '../middleware/banlistAdmin';
 import { getDatabase } from '../utils/database.util';
 import { BanlistInputError, getSrlStatusOptions, getSrlTitleFilter, updateBanlistEntry } from '../services/api/BanlistService';
 import { ExpressApp } from '../interfaces/ExpressTypes';
 import decksController from '../controllers/decks.controller';
 import publishedDecksController from '../controllers/publishedDecks.controller';
-import { DeckValidationError, validateDeckCompositionByIds } from "../services/api/DeckValidationService";
 import { parseCardPagination, parseCardSearch } from "../utils/queryValidation.util";
 import { AliasTakenError, AliasValidationError, deleteAliasForUser, getAliasForUser, setAliasForUser } from "../services/api/AliasService";
-import { specialDeckFieldForCardType } from "@/shared/deckComposition";
 import { RoomService } from "../services/game/RoomService";
 import { passwordOrUndefined } from "../services/game/roomPassword";
 import { issueAdmissionGrant, ROOM_ADMISSION_COOKIE, ROOM_ADMISSION_TTL_MS } from "./roomAdmissionTicket";
-import { loadOwnedToolboxDeck, ltbRoutes, sendAuthenticatedToolboxDeck } from "./ltb.routes";
+import { ltbRoutes } from "./ltb.routes";
 
 const roomService = new RoomService();
 
@@ -192,67 +190,6 @@ export const routes = (app: ExpressApp) => {
   }
   );
 
-  app.post("/api/importDecks", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
-    if (typeof req.body?.id !== "string" || !/^\d{1,100}$/.test(req.body.id) || Object.keys(req.body).length !== 1) {
-      return res.status(400).send("Send only a numeric Toolbox deck ID");
-    }
-    // Recheck ownership at save time, even if the browser previously previewed the deck.
-    const deck = await loadOwnedToolboxDeck(req, res, req.body.id);
-    if (!deck) return;
-    const db = getDatabase();
-
-    // Check if deck with this ID already exists for this user
-    const existingDeckWithId = await db.collection("decks").findOne({
-      id: deck.id,
-      userId: req.user!.id
-    });
-    if (existingDeckWithId) {
-      return res.status(400).send("You already have a deck with id " + deck.id);
-    }
-    const legion = deck.legion.toLowerCase() === "mythical-beasts"
-      ? "Mythical Beasts"
-      : deck.legion.charAt(0).toUpperCase() + deck.legion.slice(1).toLowerCase();
-
-    const newDeck = {
-      id: deck.id,
-      name: deck.name,
-      cards_in_deck: [] as ObjectId[],
-      side_deck: [],
-      warlords: [] as ObjectId[],
-      synergies: [] as ObjectId[],
-      veilRealms: [] as ObjectId[],
-      guardians: [] as ObjectId[],
-      tokens: [] as ObjectId[],
-      legion,
-      subtitle: deck.subtitle,
-      userId: req.user!.id,
-      created_at: new Date(),
-      updated_at: new Date(),
-    };
-
-    const cards = db.collection("cards");
-    const codes = deck.cards_in_deck.flatMap(card => card.code ? [card.code] : []);
-    const titles = deck.cards_in_deck.flatMap(card => card.name ? [card.name] : []);
-    const matches = await cards.find({
-      $or: [{ card_code: { $in: codes } }, { title: { $in: titles } }],
-    }, { projection: { card_code: 1, title: 1, card_type: 1 } }).toArray();
-    for (const card of deck.cards_in_deck) {
-      const match = (card.code && matches.find(item => item.card_code === card.code))
-        || (card.name && matches.find(item => item.title === card.name));
-      if (!match) return res.status(400).send("Card not found in the catalog: " + (card.code || card.name));
-      const field = specialDeckFieldForCardType(match.card_type?.names?.[0]) ?? "cards_in_deck";
-      newDeck[field].push(match._id);
-    }
-    try {
-      await validateDeckCompositionByIds(newDeck as DeckResponse);
-    } catch (error) {
-      if (error instanceof DeckValidationError) return res.status(400).send(error.message);
-      throw error;
-    }
-    const result = await db.collection("decks").insertOne(newDeck);
-    return res.status(200).send({ _id: result.insertedId, ...newDeck });
-  });
-
   app.get("/api/banlist", async (req: Request, res: Response) => {
     const db = getDatabase();
     const banlist = await db.collection("banlist").find({}).toArray();
@@ -272,7 +209,6 @@ export const routes = (app: ExpressApp) => {
   );
 
   ltbRoutes(app);
-  app.get("/api/toolboxDecks/:deckId", optionalAuth, sendAuthenticatedToolboxDeck);
   decksController(app);
   publishedDecksController(app);
 }

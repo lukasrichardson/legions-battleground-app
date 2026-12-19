@@ -44,10 +44,12 @@ test("Toolbox import, editor copy, publication and editor deletion send valid CS
   const name = "Toolbox fixture " + id;
   let importedId: string | undefined;
   let publishedId: string | undefined;
-  const db = new MongoClient(resolveE2eEnvironment(process.env).MONGO_URL);
-  const users = db.db(resolveE2eEnvironment(process.env).MONGO_DB_NAME).collection("users");
-  await users.deleteOne({ oauthId: "e2e-player-one" });
+  const env = resolveE2eEnvironment(process.env);
+  const client = new MongoClient(env.MONGO_URL);
+  const db = client.db(env.MONGO_DB_NAME);
+  const users = db.collection("users");
   try {
+    await users.deleteOne({ oauthId: "e2e-player-one" });
     await page.goto("/decks");
     await page.getByRole("button", { name: /Import/i }).first().click();
     await page.getByLabel("Toolbox username or email").fill("owner@example.test");
@@ -81,10 +83,10 @@ test("Toolbox import, editor copy, publication and editor deletion send valid CS
     } finally { release(); }
     const importResponse = await imported;
     expect(importResponse.request().postDataJSON()).toEqual({ id });
-    expect(importResponse.status()).toBe(200);
-    const saved = await importResponse.json();
+    expect(importResponse.status()).toBe(201);
+    const { deck: saved } = await importResponse.json();
     expect(saved.name).toBe(name);
-    expect(saved.cards_in_deck).toHaveLength(2);
+    expect(saved).not.toHaveProperty("cards_in_deck");
     importedId = saved._id;
     await expect(page).toHaveURL(new RegExp(`/decks/${importedId}$`), { timeout: 30_000 });
     const copied = page.waitForResponse((response) => response.url().endsWith("/duplicate") && response.request().method() === "POST");
@@ -109,16 +111,12 @@ test("Toolbox import, editor copy, publication and editor deletion send valid CS
     await expect(page).toHaveURL(/\/decks$/);
     expect((await page.request.get(`/api/decks/${copy._id}`)).status()).toBe(404);
   } finally {
-    await users.deleteOne({ oauthId: "e2e-player-one" });
-    await db.close();
-    if (importedId) await page.request.delete(`/api/decks/${importedId}`, { headers: await csrfHeaders(page) });
-    if (publishedId) {
-      const env = resolveE2eEnvironment(process.env);
-      const client = new MongoClient(env.MONGO_URL);
-      try {
-        await client.connect();
-        await client.db(env.MONGO_DB_NAME).collection("published_decks").deleteOne({ _id: new ObjectId(publishedId), userId: "e2e-player-one" });
-      } finally { await client.close(); }
+    try {
+      await users.deleteOne({ oauthId: "e2e-player-one" });
+      if (importedId) await page.request.delete(`/api/decks/${importedId}`, { headers: await csrfHeaders(page) });
+      if (publishedId) await db.collection("published_decks").deleteOne({ _id: new ObjectId(publishedId), userId: "e2e-player-one" });
+    } finally {
+      await client.close();
     }
   }
 });

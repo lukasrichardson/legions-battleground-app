@@ -8,8 +8,20 @@ Use Node 24.22.1 or a newer patched release within the supported Node 24 line. `
 
 Global banlist writes require an authenticated account ID listed in the server-only `BANLIST_ADMIN_USER_IDS` setting. Empty configuration disables writes. Never use a client-provided role, display name, or email as a substitute for this check.
 
-Custom Express writes require a signed double-submit CSRF token bound to the NextAuth JWT session. A dedicated login identifier survives routine JWT refreshes and rotates at sign-in. Authenticated clients obtain a token from `GET /api/csrf` and send it as `X-CSRF-Token` with the matching HttpOnly cookie. Tokens are not accepted from URL parameters or request bodies. The endpoint is not cacheable. Tokens issued for a different session are rejected, including another login to the same account.
+Authenticated Express writes require a signed double-submit CSRF token bound to the NextAuth JWT session. A dedicated login identifier survives routine JWT refreshes and rotates at sign-in. Authenticated clients obtain a token from `GET /api/csrf` and send it as `X-CSRF-Token` with the matching HttpOnly cookie. Tokens are not accepted from URL parameters or request bodies. The endpoint is not cacheable. Tokens issued for a different session are rejected, including another login to the same account.
 
 Use the dedicated client in `src/client/utils/http.ts` for application Axios requests and `csrfFetch` for fetch writes. They refresh tokens before new writes, coalesce concurrent token reads, and only attach tokens to the application origin. Do not bypass the middleware in tests; use `csrfHeaders` for authenticated Playwright fixture writes. NextAuth's `/api/auth` routes retain their own CSRF handling. Public GET/HEAD/OPTIONS requests remain available without tokens.
 
 `NEXTAUTH_SECRET` must be configured. Set `NEXTAUTH_URL` to the public HTTPS application URL in production; CSRF cookies then use Secure and the `__Host-` prefix. Origin checks compare against this configured URL rather than trusting forwarded Host headers. Cross-origin and cross-site write requests are rejected even when they contain a valid token.
+
+## Legions Toolbox
+
+Configure these values on the Battleground server only.
+
+- `LTB_API_BASE` defaults to `https://api.legionstoolbox.com/wp-json/lraw/v1`. Production requires HTTPS. HTTP is allowed only for loopback fixtures with `NODE_ENV=test` or with both `NODE_ENV=development` and `E2E_TEST_MODE=true`.
+- `LTB_HANDSHAKE_SECRET` is the shared secret supplied privately by Toolbox for requesting application passwords.
+- `LTB_CREDENTIAL_KEY` is a separate, stable key of 32 random bytes encoded as base64. Changing it makes previously encrypted application passwords unreadable.
+
+Keep secrets out of source control and client bundles. Never log application passwords, shared keys or authorization headers. The server encrypts application passwords at rest and decrypts them to fetch owned decks. Public catalogue and card image requests need no Toolbox credentials.
+
+In development, the [classic localhost panel](http://localhost:3000/?ui=classic) lets a signed-out tester connect Toolbox and preview owned decks. Both the hostname and peer address must be local. `GET /api/csrf` issues a separate session token valid only for `POST /api/ltb/dev/connect`, `POST /api/ltb/dev/verify` and `DELETE /api/ltb/dev/disconnect`. Saving decks and other application writes require a Battleground login.

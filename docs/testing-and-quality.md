@@ -6,7 +6,7 @@
 npm run check
 ```
 
-`check` runs lint with zero warnings allowed, both TypeScript checks, and all Vitest tests. GitHub Actions runs the same command for pull requests targeting `master` and pushes to `master`, independently of the browser suite. It needs no database or OAuth credentials.
+`check` runs lint with zero warnings allowed, both TypeScript checks, and all Vitest tests. GitHub Actions runs this command and the separate browser suite on pull requests targeting `master` or `develop` and on pushes to `master`. The quality check needs no database or OAuth credentials.
 
 Use the patched Node 24 release in `.nvmrc`. CI also runs `npm run audit:dependencies` against the complete dependency graph. ESLint uses `eslint.config.mjs`; generated build/test output is excluded there.
 
@@ -54,7 +54,7 @@ Compact gameplay (up to 1100px wide) renders without a board-wide transform. At 
 
 The regression specs cover pending-save Undo invalidation, failed-save recovery, hydrated-card inspection, status warning parity, portrait route reachability at 320/360/390/414px, filter keyboard behavior, native touch targeting, desktop pile-dialog/card dragging, and two-player synchronization/reconnection on desktop and landscape touch contexts. Board screenshots are written into the corresponding Playwright test output directory.
 
-GitHub Actions runs this suite for pull requests targeting `master` and pushes to `master`. Failed runs retain the Playwright HTML report, traces, screenshots, and retry-only videos as artifacts.
+Failed CI runs retain the Playwright HTML report, traces, screenshots, and retry-only videos as artifacts.
 
 ## Current coverage scope
 
@@ -68,7 +68,17 @@ For gameplay changes, verify normal and sandbox modes, reconnect behavior, and s
 
 For card imports, use `npm run importToolboxCardsDev` or `npm run importToolboxCardsProd`; both preload `.env` with `dotenv/config` and use `tsconfig.server.json`.
 
-For Toolbox deck imports, confirm that the preview GET goes directly from the browser to `api.legionstoolbox.com`, while the subsequent authenticated save goes only to `POST /api/importDecks` on this app. For R2 migration testing, run `npm run syncCardImages` first and inspect its report before using `--apply`.
+For R2 migration testing, run `npm run syncCardImages` first and inspect its report before using `--apply`.
+
+### Toolbox deck imports
+
+Use a [configured server](./security.md#legions-toolbox) and a Toolbox test account. Requesting a new application password replaces the previous Battleground password for that account.
+
+1. Sign in to Battleground, open **Import deck**, and connect Toolbox using the emailed application password.
+2. Preview an owned deck by ID or URL. In the browser's Network panel, confirm the preview uses `GET /api/toolboxDecks/:deckId` on Battleground. For deck 7674, saving sends only `{ "id": "7674" }` to `POST /api/importDecks`. Expect `201` and a local `deck._id`.
+3. Check that another owner's deck is rejected. Revoke the application password in Toolbox and confirm a fresh preview fails while the saved copy still opens.
+
+To test previews while signed out, run `npm run dev` and open [the classic localhost page](http://localhost:3000/?ui=classic). Use **Connect Toolbox account** in the development panel, then open `/api/toolboxDecks/:deckId` with an owned deck ID in the same browser. This session can preview decks only. Sign in to Battleground and link the account there to save one.
 
 ## E2E performance benchmarking
 
