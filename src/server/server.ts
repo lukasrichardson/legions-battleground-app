@@ -35,7 +35,7 @@ connectToDatabase().then(async () => {
       next();
     });
     app.use(cors({ origin: appOrigin }));
-    app.use(cookieParser());
+    app.use(cookieParser(dev ? process.env.NEXTAUTH_SECRET : undefined));
     app.use(createCsrfProtection(appOrigin, process.env.NEXTAUTH_SECRET));
     app.use(bodyParser.json({ limit: "10mb", type: ["application/json", "application/json-patch+json"] }));
   

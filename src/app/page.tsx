@@ -2,6 +2,7 @@
 import { Suspense } from 'react'
 import CreateRoomModal from "./components/Modals/CreateRoomModal";
 import JoinRoomModal from "./components/Modals/JoinRoomModal";
+import DevToolboxConnect from "./components/DevToolboxConnect";
 import Home from "./Home";
 import NewHome from "./NewHome";
 import { useUiVariant } from "./components/arena/uiVariant";
@@ -21,7 +22,7 @@ function Page() {
       <DndProvider backend={HTML5Backend}>
         <main className={"relative flex flex-col justify-center items-center h-screen w-screen"}>
           {variant === "arena" ? <div className="h-full w-full"><NewHome /></div> : <Home />}
-          {process.env.NODE_ENV === "development" && variant !== "arena" && <div className='dev-tools fixed flex flex-col left-0 top-1/3 bg-white'>
+          {process.env.NODE_ENV === "development" && variant !== "arena" && <div className='dev-tools fixed flex flex-col left-0 top-1/3 z-40 gap-2 max-w-xs bg-white p-2'>
             <button
               className="cursor-pointer text-black"
               onClick={async () => {
@@ -45,6 +46,7 @@ function Page() {
             >
               Create Test Game
             </button>
+            <DevToolboxConnect />
           </div>}
           <CreateRoomModal />
           <JoinRoomModal />

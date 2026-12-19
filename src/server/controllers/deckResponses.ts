@@ -1,5 +1,6 @@
 import { ErrorRequestHandler, Response } from "express";
 import { DeckResponse } from "@/shared/interfaces/DeckResponse";
+import { ToolboxDeckError } from "../services/api/ToolboxDeckService";
 import { DeckServiceError } from "../services/api/DeckServiceError";
 import { DeckValidationError, DeckUpdateInputError } from "../services/api/DeckValidationService";
 import { DeckPatchInputError } from "../services/api/DeckPatchService";
@@ -33,6 +34,17 @@ export const deckErrorHandler: ErrorRequestHandler = (error: unknown, _req, res,
   if (error && typeof error === "object" && "type" in error
     && (error.type === "encoding.unsupported" || error.type === "charset.unsupported")) {
     return res.status(415).json({ error: "Unsupported media type", message: "Deck request uses an unsupported encoding." });
+  }
+
+  if (error instanceof ToolboxDeckError) {
+    const status = {
+      ltb_not_connected: 409,
+      ltb_credentials_rejected: 401,
+      ltb_deck_not_owned: 403,
+      ltb_unavailable: 502,
+      ltb_key_error: 500,
+    }[error.code];
+    return res.status(status).json({ error: error.code, message: error.message });
   }
 
   if (error instanceof DeckServiceError) {

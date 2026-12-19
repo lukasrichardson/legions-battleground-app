@@ -27,13 +27,13 @@ test("ordinary accounts cannot write the global banlist", async ({ page }) => {
   expect(await (await page.request.get("/api/banlist")).json()).toEqual(before);
 });
 
-test("deck imports reject Mongo operators before querying or saving cards", async ({ page }) => {
+test("deck imports reject browser-supplied deck contents", async ({ page }) => {
   await signInAs(page, "e2e-player-one");
   const response = await page.request.post("/api/importDecks", { headers: await csrfHeaders(page),
-    data: { id: "security-invalid-import", name: "Invalid import", legion: "E2E Legion", cards_in_deck: [{ code: { $ne: null } }] },
+    data: { id: "4938", name: "Invalid import", legion: "E2E Legion", cards_in_deck: [{ code: { $ne: null } }] },
   });
   expect(response.status()).toBe(400);
-  expect(await response.text()).toContain("string code or name");
+  expect(await response.text()).toContain("Send only a numeric Toolbox deck ID");
 });
 
 test("sandbox reset cannot load another account's private deck through Socket.IO", async ({ page, browser, baseURL }) => {
