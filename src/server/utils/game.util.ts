@@ -1,7 +1,6 @@
 import { ObjectId } from "mongodb";
 import { DeckResponse } from "../../shared/interfaces/DeckResponse";
 import { CardState } from "../../shared/interfaces/CardState";
-import { getDatabase } from "./database.util";
 import { games } from "../game/game";
 import { generateStartingPlayersCards } from "./generateCards.util";
 import { addGameLog } from "./generateGameLog";
@@ -12,64 +11,13 @@ import { MoveCardActionInterface, moveCard, plunder } from "../events/cardEvents
 import { goNextPhase } from "../events/playerEvents";
 import {ALL_KEYWORDS, KeywordTrigger} from "../cards/Keywords";
 import { Server } from "socket.io";
-import axios from "axios";
-import { ltbApiBase } from "./ltb.util";
+import { getHydratedDeck } from "../services/api/DeckHydrationService";
 
 export const STARTING_HAND_SIZE = 6;
 
-export const fetchToolboxDeckById = async ({
-  deckId,
-  authorization,
-}: {
-  deckId: string;
-  authorization?: string;
-}) => {
-  try {
-    const headers: Record<string, string> = {
-      'User-Agent': 'Legions-Battleground-Server/1.0.0',
-      'Accept': '*/*',
-      'Cache-Control': 'no-cache',
-      "Accept-Encoding": "gzip, deflate, br",
-      "Connection": "keep-alive"
-    };
-    if (authorization) {
-      headers.Authorization = authorization;
-    }
-    const response = await axios.get(`${ltbApiBase()}/decks?deck=${encodeURIComponent(deckId)}`, {
-      headers,
-      timeout: 10000 // 10 second timeout
-    });
-
-    // Handle both 200 and 202 status codes
-    if (response.status === 200 || response.status === 202) {
-      if (!response.data || !Array.isArray(response.data) || response.data.length === 0) {
-        throw new Error(`No deck data returned for deck ID ${deckId}. Response: ${JSON.stringify(response.data)}`);
-      }
-      
-      const deck: DeckResponse = { ...response.data[0].data, id: deckId };
-      return deck;
-    } else {
-      throw new Error(`Unexpected status code: ${response.status} - ${response.statusText}`);
-    }
-  } catch (error) {
-    console.error("Error fetching toolbox deck:", {
-      deckId,
-      error: error.message,
-      response: error.response ? {
-        status: error.response.status,
-        statusText: error.response.statusText,
-        data: error.response.data
-      } : 'No response',
-      environment: process.env.NODE_ENV || 'development'
-    });
-    throw error;
-  }
-}
-
 export const fetchPlayerDeckById = async ({ deckId }: { deckId: string }) => {
   try {
-    const db = getDatabase();
-    const deck = await db.collection<DeckResponse>("decks").findOne({ _id: new ObjectId(deckId) });
+    const deck = await getHydratedDeck<DeckResponse>("decks", { _id: new ObjectId(deckId) });
     
     if (!deck) {
       throw new Error(`Deck with ID ${deckId} not found in database`);
@@ -77,13 +25,12 @@ export const fetchPlayerDeckById = async ({ deckId }: { deckId: string }) => {
     
     return deck;
   } catch (error) {
-    console.error(`Error fetching deck ${deckId} from MongoDB:`, error);
+    console.error('Error fetching deck %s from MongoDB:', deckId, error);
     throw error;
   }
 }
 
 export const fetchInitialDecks = async (deckId: string, p2DeckId?: string) => {
-  console.log(`Fetching initial decks. P1 deck ID: ${deckId}, P2 deck ID: ${p2DeckId}`);
   const p2DeckIdFinal = p2DeckId || deckId;
   const p2Deck = await fetchPlayerDeckById({ deckId: p2DeckIdFinal });
   const p1Deck = await fetchPlayerDeckById({ deckId });

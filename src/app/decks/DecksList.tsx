@@ -1,94 +1,123 @@
-import { fetchDecks } from "@/client/utils/api.utils";
+import {
+  fetchDeckFilterOptions,
+  fetchDeckListSummaries,
+} from "@/client/utils/api.utils";
 import { useRouter } from "next/navigation";
-import { useState, useEffect } from "react";
-import { renderCardTile } from "./[deckId]/components/CardTile";
-import { Card, CardContent, CardHeader, CardTitle } from "@/client/ui/card";
-import { CARD_TYPE } from "@/shared/enums/CardType";
-import axios from "axios";
+import { useState, useEffect, type MouseEvent } from "react";
+import http from "@/client/utils/http";
+import { getApiErrorMessage } from "@/client/utils/apiError";
+import DeckCollectionHeader from "@/app/components/DeckCollectionHeader";
+import { DeckListItem } from "@/shared/interfaces/DeckListItem";
+import DeckCollectionPanel from "@/app/components/DeckCollectionPanel";
+import { InlineStatus } from "@/client/ui/inline-status";
+import { useUiVariant } from "../components/arena/uiVariant";
+import { Trash2 } from "lucide-react";
+import DeckSummaryCard from "@/app/components/DeckSummaryCard";
 
 export const DecksList = () => {
   const router = useRouter();
-  const [decks, setDecks] = useState([]);
-  
+  const variant = useUiVariant();
+  const [decks, setDecks] = useState<DeckListItem[]>([]);
+  const [legion, setLegion] = useState<string[]>([]);
+  const [filterOptions, setFilterOptions] = useState<{ legion: string[] }>({
+    legion: [],
+  });
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [deletingDeckId, setDeletingDeckId] = useState<string | null>(null);
+
   useEffect(() => {
-    fetchDecks(setDecks);
-  }, [])
-  
+    let active = true;
+    setLoading(true);
+    setLoadError("");
+    void fetchDeckListSummaries(legion)
+      .then((nextDecks) => { if (active) setDecks(nextDecks); })
+      .catch(() => { if (active) setLoadError("Could not load your decks. Please try again."); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [legion]);
+
+  useEffect(() => {
+    void fetchDeckFilterOptions<{ legion: string[] }>()
+      .then(setFilterOptions)
+      .catch((error) =>
+        console.warn("[DecksList] Filter request failed:", error),
+      );
+  }, []);
+
   const handleDeckSelect = (deckId) => () => {
     if (!deckId) return;
-    router.push("/decks/"+deckId);
-  }
+    router.push("/decks/" + deckId);
+  };
 
-  const handleDeleteDeckClick = (deckId) => (e) => {
+  const handleDeleteDeckClick = (deckId: string, deckName: string) => async (e: MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
-    axios.delete(`/api/decks/${deckId}`).then(() => {
-      fetchDecks(setDecks);
-    }).catch((err) => {
-      console.error("Error deleting deck:", err);
-    });
-  }
+    if (!window.confirm(`Delete ${deckName}? This cannot be undone.`)) return;
+    setActionError("");
+    setDeletingDeckId(deckId);
+    try {
+      await http.delete(`/api/decks/${deckId}`);
+      setDecks((current) => current.filter((deck) => deck._id.toString() !== deckId));
+    } catch (error) {
+      setActionError(getApiErrorMessage(error, "Could not delete this deck. Please try again."));
+    } finally {
+      setDeletingDeckId(null);
+    }
+  };
+
   return (
-    <div className="flex-1 min-h-0">
-      <Card className="bg-white/10 border-white/20 text-white h-full flex flex-col">
-        <CardHeader className="p-4 pb-2">
-          <CardTitle className="flex items-center justify-between text-lg">
-            <span className="flex items-center gap-2">
-              <div className="w-5 h-5 bg-green-500 rounded-lg flex items-center justify-center">
-                <svg className="w-3 h-3 text-white" fill="currentColor" viewBox="0 0 20 20">
-                  <path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                </svg>
-              </div>
-              Your Decks
-            </span>
-            <span className="text-sm text-gray-400">
-              {decks.length} decks
-            </span>
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="p-4 pt-0 flex-1 overflow-hidden">
-          {decks.length === 0 ? (
-            <div className="text-center py-8 h-full flex flex-col items-center justify-center">
-              <div className="w-12 h-12 bg-gray-700/50 rounded-full flex items-center justify-center mb-3">
-                <svg className="w-6 h-6 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
-                </svg>
-              </div>
-              <p className="text-gray-400 text-base">No decks found</p>
-              <p className="text-gray-500 text-sm mt-1">Create your first deck to get started!</p>
-            </div>
-          ) : (
-            <div className="h-full overflow-auto">
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-                {decks.map(deck => {
-                  const warlordOrNull = deck.cards_in_deck.find(card => card.card_type.names[0] === CARD_TYPE.WARLORD); 
-                  return(
-                  <div 
-                    key={deck._id || deck.id} 
-                    className="cursor-pointer group relative" 
-                    onClick={handleDeckSelect(deck._id || deck.id)}
+    <div className="mobile-page-flow short-landscape-flow min-h-0 flex-1">
+      {actionError && <InlineStatus variant="error" className="mb-3">{actionError}</InlineStatus>}
+      <DeckCollectionPanel
+        variant={variant}
+        header={
+          <DeckCollectionHeader
+            title="Your Decks"
+            count={decks.length}
+            legions={filterOptions.legion}
+            selectedLegions={legion}
+            onLegionsChange={setLegion}
+          />
+        }
+        loading={loading}
+        loadingLabel="Loading your decks…"
+        isEmpty={!loadError && decks.length === 0}
+        emptyTitle="No decks found"
+        emptyDescription="Create your first deck to get started."
+      >
+        {loadError ? (
+          <div className="flex min-h-48 items-center justify-center">
+            <InlineStatus variant="error">{loadError}</InlineStatus>
+          </div>
+        ) : (
+          <div className="grid min-w-0 grid-cols-1 gap-3 min-[540px]:grid-cols-2 xl:grid-cols-4">
+            {decks.map((deck) => (
+              <DeckSummaryCard
+                key={deck._id.toString()}
+                deck={deck}
+                openLabel={`Edit deck ${deck.name}`}
+                onOpen={handleDeckSelect(deck._id.toString())}
+                action={
+                  <button
+                    type="button"
+                    className="touch-feedback absolute right-3 top-1/2 grid size-11 -translate-y-1/2 cursor-pointer place-items-center rounded-sm border border-rose-200/30 bg-rose-500/15 text-rose-100 transition hover:bg-rose-500/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-200"
+                    onClick={handleDeleteDeckClick(
+                      deck._id.toString(),
+                      deck.name,
+                    )}
+                    aria-label={`Delete ${deck.name}`}
+                    disabled={deletingDeckId !== null}
+                    aria-busy={deletingDeckId === deck._id.toString()}
                   >
-                    <div className="text-white bg-amber-900 w-full h-0 absolute bottom-0 overflow-hidden group-hover:h-6 text-center"
-                      onClick={handleDeleteDeckClick(deck._id || deck.id)}>DELETE</div>
-                    <div className="bg-white/5 border border-white/10 rounded-lg p-3 hover:bg-white/10 transition-colors">
-                      <div className="flex justify-center mb-2">
-                        {renderCardTile(warlordOrNull || deck.cards_in_deck?.[0], 0, () => null)}
-                      </div>
-                      <div className="text-center">
-                        <p className="text-sm font-medium text-white truncate">
-                          {deck.name}
-                        </p>
-                        <p className="text-xs text-gray-400 mt-1">
-                          {deck.cards_in_deck?.filter(card => ![CARD_TYPE.WARLORD, CARD_TYPE.VEIL_REALM, CARD_TYPE.SYNERGY, CARD_TYPE.GUARDIAN].includes(card.card_type.names[0]))?.length || 0} cards
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                )})}
-              </div>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+                    <Trash2 size={18} aria-hidden="true" />
+                  </button>
+                }
+              />
+            ))}
+          </div>
+        )}
+      </DeckCollectionPanel>
     </div>
-  )
-}
+  );
+};

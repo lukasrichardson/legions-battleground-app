@@ -1,21 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import axios from "axios";
+import axios from "@/client/utils/http";
+import { getApiErrorMessage } from "@/client/utils/apiError";
 import { LtbConnectionStatus } from "@/shared/interfaces/LtbUser";
-
-function messageFromUnknown(err: unknown, fallback: string): string {
-  if (axios.isAxiosError(err)) {
-    const data = err.response?.data;
-    if (typeof data === "string" && data.trim()) return data;
-    if (data && typeof data === "object" && "message" in data && typeof (data as { message?: unknown }).message === "string") {
-      return (data as { message: string }).message;
-    }
-    return err.message || fallback;
-  }
-  if (err instanceof Error) return err.message;
-  return fallback;
-}
 
 export default function DevToolboxConnect() {
   const [status, setStatus] = useState<LtbConnectionStatus>("none");
@@ -40,7 +28,7 @@ export default function DevToolboxConnect() {
     refresh()
       .catch((err: unknown) => {
         if (cancelled) return;
-        setError(messageFromUnknown(err, "Could not check the Toolbox connection."));
+        setError(getApiErrorMessage(err, "Could not check the Toolbox connection."));
       })
       .finally(() => {
         if (!cancelled) setLoaded(true);
@@ -62,7 +50,7 @@ export default function DevToolboxConnect() {
       setPasswordInput("");
       setNotice(res.data.message || "Check the email on your Legions Toolbox account for an application password.");
     } catch (err: unknown) {
-      setError(messageFromUnknown(err, "Could not request an application password."));
+      setError(getApiErrorMessage(err, "Could not request an application password."));
     } finally {
       setBusy(false);
     }
@@ -79,7 +67,7 @@ export default function DevToolboxConnect() {
       setLtbLogin(res.data.ltbLogin || ltbLogin);
       setPasswordInput("");
     } catch (err: unknown) {
-      setError(messageFromUnknown(err, "Could not verify the application password."));
+      setError(getApiErrorMessage(err, "Could not verify the application password."));
     } finally {
       setBusy(false);
     }
@@ -97,7 +85,7 @@ export default function DevToolboxConnect() {
       setPasswordInput("");
       setEditingLogin(false);
     } catch (err: unknown) {
-      setError(messageFromUnknown(err, "Could not disconnect."));
+      setError(getApiErrorMessage(err, "Could not disconnect."));
     } finally {
       setBusy(false);
     }

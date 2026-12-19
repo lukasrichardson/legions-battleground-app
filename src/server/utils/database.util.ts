@@ -9,7 +9,10 @@ export const getMongoClient = (): MongoClient => {
       throw new Error("MONGO_URL environment variable is required");
     }
     
-    client = new MongoClient(uri, {
+    // Local E2E services can be Mongo-compatible emulators that implement the
+    // operations the app needs but not the Stable API handshake. Production
+    // retains the stricter Stable API contract.
+    client = new MongoClient(uri, process.env.E2E_TEST_MODE === "true" ? {} : {
       serverApi: {
         version: ServerApiVersion.v1,
         deprecationErrors: true,
@@ -24,7 +27,7 @@ export const connectToDatabase = async (): Promise<MongoClient> => {
   try {
     await client.connect();
     await client.db("admin").command({ ping: 1 });
-    await client.db("legions_battleground_db").collection("users").createIndex(
+    await client.db(getDatabaseName()).collection("users").createIndex(
       { oauthId: 1 },
       { unique: true, name: "users_oauthId_unique" }
     );
@@ -36,9 +39,16 @@ export const connectToDatabase = async (): Promise<MongoClient> => {
   }
 };
 
+export const getDatabaseName = (
+  environment: { MONGO_DB_NAME?: string } = { MONGO_DB_NAME: process.env.MONGO_DB_NAME },
+): string => {
+  const databaseName = environment.MONGO_DB_NAME?.trim();
+  if (!databaseName) throw new Error("MONGO_DB_NAME environment variable is required");
+  return databaseName;
+};
+
 export const getDatabase = () => {
-  return getMongoClient().db("legions_battleground_db");
-  // return getMongoClient().db("test");
+  return getMongoClient().db(getDatabaseName());
 };
 
 // Graceful shutdown function

@@ -13,7 +13,13 @@ export interface LtbDevSession {
 type SignedRequest = Request & { signedCookies?: Record<string, string | false> };
 
 export function devLtbSessionEnabled(): boolean {
-  return process.env.NODE_ENV !== "production";
+  return process.env.NODE_ENV === "development";
+}
+
+export function isLocalToolboxRequest(req: Request): boolean {
+  return devLtbSessionEnabled()
+    && ["localhost", "127.0.0.1", "[::1]"].includes(req.hostname)
+    && ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress ?? "");
 }
 
 function isAppPassword(value: unknown): value is LtbAppPassword {
@@ -25,7 +31,7 @@ function isAppPassword(value: unknown): value is LtbAppPassword {
 }
 
 export function readLtbDevSession(req: Request): LtbDevSession | null {
-  if (!devLtbSessionEnabled()) return null;
+  if (!isLocalToolboxRequest(req)) return null;
   const raw = (req as SignedRequest).signedCookies?.[COOKIE_NAME];
   if (!raw || typeof raw !== "string") return null;
   try {
@@ -54,4 +60,16 @@ export function writeLtbDevSession(res: Response, session: LtbDevSession | null)
     signed: true,
     path: "/",
   });
+}
+
+// A cookie alone cannot serialize concurrent requests from the same browser.
+const cooldowns = new Map<string, number>();
+export function reserveDevLtbRequest(sessionId: string, previous: string | null | undefined): boolean {
+  const now = Date.now();
+  for (const [key, until] of cooldowns) {
+    if (until <= now) cooldowns.delete(key);
+  }
+  if (!sessionId || cooldowns.has(sessionId) || (previous && now - Date.parse(previous) < 60_000)) return false;
+  cooldowns.set(sessionId, now + 60_000);
+  return true;
 }

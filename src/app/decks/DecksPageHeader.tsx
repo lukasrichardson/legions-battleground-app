@@ -1,15 +1,22 @@
+import axios from "@/client/utils/http";
+import type { LtbConnectionStatus } from "@/shared/interfaces/LtbUser";
 import { useEffect, useState } from "react";
-import axios from "axios";
-import { Card, CardDescription, CardHeader, CardTitle } from "@/client/ui/card";
 import CreateDeckModal from "../components/Modals/CreateDeckModal";
 import { useAppDispatch, useAppSelector } from "@/client/redux/hooks";
 import { openImportDeckModal } from "@/client/redux/modalsSlice";
-import { LtbConnectionStatus } from "@/shared/interfaces/LtbUser";
+import { useRouter } from "next/navigation";
+import AppIcon from "@/app/components/AppIcon";
+import ActionCard from "@/app/components/ActionCard";
+import PageHeader from "@/app/components/PageHeader";
+import { useUiVariant } from "../components/arena/uiVariant";
 
 export default function DecksPageHeader() {
+  const router = useRouter();
   const dispatch = useAppDispatch();
-  const importDeckModalOpen = useAppSelector((state) => state.modalsState.importDeckModalOpen);
   const [createDeckModalOpen, setCreateDeckModalOpen] = useState(false);
+  const variant = useUiVariant();
+
+  const importDeckModalOpen = useAppSelector((state) => state.modalsState.importDeckModalOpen);
   const [ltbStatus, setLtbStatus] = useState<LtbConnectionStatus>("none");
   const [ltbLogin, setLtbLogin] = useState<string | null>(null);
   const [disconnecting, setDisconnecting] = useState(false);
@@ -50,75 +57,39 @@ export default function DecksPageHeader() {
   const handleCreateDeck = () => {
     setCreateDeckModalOpen(true);
   }
-  
+
   const handleImportDeck = () => {
-      dispatch(openImportDeckModal());
-    }
+    dispatch(openImportDeckModal());
+  }
+
+  const handleBrowseDecks = () => {
+    router.push("/browse");
+  }
 
   return (
-    <div className="mb-6">
-      {/* Header */}
-      <div className="text-center mb-6">
-        <h1 className="text-3xl sm:text-4xl md:text-5xl font-bold text-white mb-2">
-          Decks
-        </h1>
-        <p className="text-sm sm:text-base text-gray-300 max-w-2xl mx-auto">
-          Create and Edit your decks
-        </p>
-        {ltbStatus === "connected" && ltbLogin && (
-          <div className="mt-3 flex flex-col items-center gap-1">
-            <div className="flex items-center justify-center gap-3 text-sm text-gray-300">
-              <span>Toolbox: {ltbLogin}</span>
-              <button
-                type="button"
-                onClick={handleDisconnect}
-                disabled={disconnecting}
-                className="text-blue-300 underline disabled:opacity-50"
-              >
-                {disconnecting ? "Disconnecting..." : "Disconnect"}
-              </button>
-            </div>
-            {disconnectError && <p className="text-red-300 text-xs">{disconnectError}</p>}
+    <div className="mb-3">
+      <PageHeader variant={variant} className="hidden md:block" title="Your Decks" description="Create, import, and manage the decks you bring to the battleground." />
+      {ltbStatus === "connected" && ltbLogin && (
+        <div className="mb-3 flex flex-col items-center gap-1">
+          <div className="flex items-center justify-center gap-3 text-sm text-gray-300">
+            <span>Toolbox: {ltbLogin}</span>
+            <button
+              type="button"
+              onClick={handleDisconnect}
+              disabled={disconnecting}
+              className="text-blue-300 underline disabled:opacity-50"
+            >
+              {disconnecting ? "Disconnecting..." : "Disconnect"}
+            </button>
           </div>
-        )}
+          {disconnectError && <p className="text-red-300 text-xs">{disconnectError}</p>}
+        </div>
+      )}
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <ActionCard compact variant={variant} title="Create deck" description="Start a deck from scratch" icon={<AppIcon name="create" size={18}  />} iconClassName="bg-emerald-500/20 text-emerald-200" onClick={handleCreateDeck} />
+        <ActionCard compact variant={variant} title="Import deck" description="Bring one in from Toolbox" icon={<AppIcon name="import" size={18} />} iconClassName="bg-orange-500/20 text-orange-200" onClick={handleImportDeck} />
+        <ActionCard compact variant={variant} title="Browse decks" description="Explore community lists" icon={<AppIcon name="browse" size={18} />} iconClassName="bg-pink-500/20 text-pink-200" onClick={handleBrowseDecks} />
       </div>
-
-      {/* Action Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-4xl mx-auto w-full">
-        <Card className="bg-white/10 border-white/20 text-white hover:bg-white/20 transition-colors cursor-pointer" onClick={handleCreateDeck}>
-          <CardHeader className="p-2 sm:p-4">
-            <CardTitle className="flex items-center gap-2 text-base sm:text-lg">
-              <div className="w-5 h-5 sm:w-6 sm:h-6 bg-blue-500 rounded-lg flex items-center justify-center">
-                <svg className="w-3 h-3 sm:w-4 sm:h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
-                </svg>
-              </div>
-              Create Deck
-            </CardTitle>
-            <CardDescription className="text-gray-300 text-xs sm:text-sm">
-              Build a new deck from scratch
-            </CardDescription>
-          </CardHeader>
-        </Card>
-
-        <Card className="bg-white/10 border-white/20 text-white hover:bg-white/20 transition-colors cursor-pointer" onClick={handleImportDeck}>
-          <CardHeader className="p-2 sm:p-4">
-            <CardTitle className="flex items-center gap-2 text-base sm:text-lg">
-              <div className="w-5 h-5 sm:w-6 sm:h-6 bg-purple-500 rounded-lg flex items-center justify-center">
-                <svg className="w-3 h-3 sm:w-4 sm:h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
-                </svg>
-              </div>
-              Import Deck
-            </CardTitle>
-            <CardDescription className="text-gray-300 text-xs sm:text-sm">
-              Import deck from Toolbox
-            </CardDescription>
-          </CardHeader>
-        </Card>
-      </div>
-
-      {/* Create Deck Modal */}
       <CreateDeckModal
         open={createDeckModalOpen}
         closeModal={() => setCreateDeckModalOpen(false)}

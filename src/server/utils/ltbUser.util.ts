@@ -1,3 +1,4 @@
+import { MongoServerError } from "mongodb";
 import type { LtbAppPassword, LtbUserDocument } from "../../shared/interfaces/LtbUser";
 import { getDatabase } from "./database.util";
 
@@ -11,41 +12,47 @@ export async function getLtbUser(oauthId: string): Promise<LtbUserDocument | nul
   return users().findOne({ oauthId });
 }
 
-export async function savePendingLtbLogin(
-  oauthId: string,
-  login: string
-): Promise<{ throttled: boolean }> {
-  const existing = await getLtbUser(oauthId);
-  if (existing?.ltbPasswordRequestedAt) {
-    const elapsed = Date.now() - new Date(existing.ltbPasswordRequestedAt).getTime();
-    if (elapsed < CONNECT_COOLDOWN_MS) {
-      return { throttled: true };
-    }
-  }
-
+// Reserve the email slot without changing the currently usable credentials.
+export async function reserveLtbRequest(oauthId: string): Promise<Date | null> {
   const now = new Date();
-  await users().updateOne(
-    { oauthId },
-    {
-      $set: {
+  try {
+    await users().updateOne(
+      {
         oauthId,
-        ltbLogin: login,
-        ltbStatus: "pending",
-        ltbAppPassword: null,
-        ltbPasswordRequestedAt: now,
-        ltbConnectedAt: null,
-        updatedAt: now,
+        $or: [
+          { ltbPasswordRequestedAt: null },
+          { ltbPasswordRequestedAt: { $lte: new Date(now.getTime() - CONNECT_COOLDOWN_MS) } },
+        ],
       },
-    },
-    { upsert: true }
-  );
-  return { throttled: false };
+      {
+        $set: { ltbPasswordRequestedAt: now, pendingRequestAt: now, updatedAt: now },
+        $setOnInsert: { ltbLogin: null, ltbStatus: null, ltbConnectedAt: null, ltbAppPassword: null },
+      },
+      { upsert: true },
+    );
+    return now;
+  } catch (error) {
+    // A competing request or a user still on cooldown already owns this unique oauthId.
+    if (error instanceof MongoServerError && error.code === 11000 && error.keyPattern?.oauthId) return null;
+    throw error;
+  }
 }
 
-export async function saveConnectedLtbPassword(oauthId: string, ltbAppPassword: LtbAppPassword) {
+export async function savePendingLtbLogin(oauthId: string, login: string, requestedAt: Date) {
+  const result = await users().updateOne(
+    { oauthId, pendingRequestAt: requestedAt },
+    {
+      $set: { ltbLogin: login, ltbStatus: "pending", ltbAppPassword: null, ltbConnectedAt: null, updatedAt: new Date() },
+      $unset: { pendingRequestAt: "" },
+    },
+  );
+  return result.matchedCount === 1;
+}
+
+export async function saveConnectedLtbPassword(user: LtbUserDocument, ltbAppPassword: LtbAppPassword) {
   const now = new Date();
-  await users().updateOne(
-    { oauthId },
+  const result = await users().updateOne(
+    { oauthId: user.oauthId, ltbLogin: user.ltbLogin, updatedAt: user.updatedAt },
     {
       $set: {
         ltbAppPassword,
@@ -55,11 +62,12 @@ export async function saveConnectedLtbPassword(oauthId: string, ltbAppPassword: 
       },
     }
   );
+  return result.matchedCount === 1;
 }
 
-export async function markLtbCredentialsInvalid(oauthId: string) {
+export async function markLtbCredentialsInvalid(user: LtbUserDocument) {
   await users().updateOne(
-    { oauthId },
+    { oauthId: user.oauthId, ltbAppPassword: user.ltbAppPassword },
     { $set: { ltbStatus: "invalid", updatedAt: new Date() } }
   );
 }
@@ -69,11 +77,11 @@ export async function clearLtbLink(oauthId: string) {
   await users().updateOne(
     { oauthId },
     {
+      $unset: { pendingRequestAt: "" },
       $set: {
         ltbLogin: null,
         ltbStatus: null,
         ltbAppPassword: null,
-        ltbPasswordRequestedAt: null,
         ltbConnectedAt: null,
         updatedAt: now,
       },

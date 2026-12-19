@@ -13,6 +13,7 @@ export interface LtbUserDocument {
   ltbLogin: string | null;
   ltbStatus: LtbLinkStatus | null;
   ltbAppPassword: LtbAppPassword | null;
+  pendingRequestAt?: Date;
   ltbPasswordRequestedAt: Date | null;
   ltbConnectedAt: Date | null;
   updatedAt: Date;

@@ -4,23 +4,36 @@ import IMenuItem, { INewMenuItem } from '@/client/interfaces/IMenuItem';
 
 export const newDeckMenuItems: INewMenuItem[] = [
   {
-    key: "0",
-    title: "draw",
+    key: "newDeckMenuItems_6",
+    title: "reveal",
     icon: null,
     menuAction: MenuItemAction.MOVE,
-    target: CARD_TARGET.CONTROLLER_HAND,
-    label: "Draw",
+    target: CARD_TARGET.CONTROLLER_REVEALED,
+    label: "Reveal",
   },
   {
-    key: "1",
-    title: "mill",
+    key: "newDeckMenuItems_5",
+    title: "plunder",
     icon: null,
-    menuAction: MenuItemAction.MOVE,
-    target: CARD_TARGET.CONTROLLER_DISCARD,
-    label: "Mill",
+    menuAction: MenuItemAction.PLUNDER,
+    label: "Plunder"
   },
   {
-    key: "2",
+    key: "newDeckMenuItems_7",
+    title: "wisdom",
+    icon: null,
+    menuAction: MenuItemAction.WISDOM,
+    label: "Wisdom",
+  },
+  {
+    key: "newDeckMenuItems_3",
+    title: "shuffle",
+    icon: null,
+    menuAction: MenuItemAction.SHUFFLE,
+    label: "Shuffle",
+  },
+  {
+    key: "newDeckMenuItems_2",
     title: "eradicate",
     icon: null,
     menuAction: MenuItemAction.MOVE,
@@ -28,33 +41,27 @@ export const newDeckMenuItems: INewMenuItem[] = [
     label: "Eradicate",
   },
   {
-    key: "3",
-    title: "shuffle",
+    key: "newDeckMenuItems_1",
+    title: "mill",
     icon: null,
-    menuAction: MenuItemAction.SHUFFLE,
-    label: "Shuffle",
+    menuAction: MenuItemAction.MOVE,
+    target: CARD_TARGET.CONTROLLER_DISCARD,
+    label: "Mill",
   },
   {
-    key: "4",
+    key: "newDeckMenuItems_4",
     title: "view",
     icon: null,
     menuAction: MenuItemAction.VIEW,
-    label: "View",
+    label: "Search Deck",
   },
   {
-    key: "5",
-    title: "plunder",
-    icon: null,
-    menuAction: MenuItemAction.PLUNDER,
-    label: "Plunder"
-  },
-  {
-    key: "6",
-    title: "reveal",
+    key: "newDeckMenuItems_0",
+    title: "draw",
     icon: null,
     menuAction: MenuItemAction.MOVE,
-    target: CARD_TARGET.CONTROLLER_REVEALED,
-    label: "Reveal",
+    target: CARD_TARGET.CONTROLLER_HAND,
+    label: "Draw",
   }
 ]
 export const newCardMenuItems: INewMenuItem[] = [
@@ -64,7 +71,7 @@ export const newCardMenuItems: INewMenuItem[] = [
     icon: null,
     menuAction: MenuItemAction.MOVE,
     target: CARD_TARGET.CONTROLLER_HAND,
-    label: "-> Hand",
+    label: "To Hand",
   },
   {
     key: "1",
@@ -72,7 +79,7 @@ export const newCardMenuItems: INewMenuItem[] = [
     icon: null,
     menuAction: MenuItemAction.MOVE,
     target: CARD_TARGET.CONTROLLER_DISCARD,
-    label: "-> Discard",
+    label: "To Discard",
   },
   {
     key: "2",
@@ -80,7 +87,7 @@ export const newCardMenuItems: INewMenuItem[] = [
     icon: null,
     menuAction: MenuItemAction.MOVE,
     target: CARD_TARGET.CONTROLLER_ERADICATION,
-    label: "-> Eradication",
+    label: "To Eradication",
   },
   {
     key: "3",
@@ -88,7 +95,7 @@ export const newCardMenuItems: INewMenuItem[] = [
     icon: null,
     menuAction: MenuItemAction.MOVE,
     target: CARD_TARGET.CONTROLLER_REVEALED,
-    label: "-> Revealed",
+    label: "To Revealed",
   },
   {
     key: "4",
@@ -96,7 +103,7 @@ export const newCardMenuItems: INewMenuItem[] = [
     icon: null,
     menuAction: MenuItemAction.MOVE,
     target: CARD_TARGET.CONTROLLER_DECK,
-    label: "-> Bottom of Deck",
+    label: "To Bottom of Deck",
   },
   {
     key: "5",
@@ -104,9 +111,69 @@ export const newCardMenuItems: INewMenuItem[] = [
     icon: null,
     menuAction: MenuItemAction.MOVE,
     target: CARD_TARGET.CONTROLLER_DECK,
-    label: "-> Top of Deck",
+    label: "To Top of Deck",
+  },
+  
+]
+export const newOnFieldMenuItems: INewMenuItem[] = [
+  {
+    key: "onField-0",
+    title: "flip",
+    icon: null,
+    menuAction: MenuItemAction.FLIP,
+    target: null,
+    label: "Flip",
+  }
+]
+export const newWarriorMenuItems: INewMenuItem[] = [
+  {
+    key: "newWarriorMenuItems-0",
+    title: "conscript",
+    icon: null,
+    menuAction: MenuItemAction.CONSCRIPT,
+    target: null,
+    label: "Conscript",
+  }
+]
+export const newUnifiedMenuItems: INewMenuItem[] = [
+  {
+    key: "newUnifiedMenuItems-0",
+    title: "activate",
+    icon: null,
+    menuAction: MenuItemAction.ACTIVATE,
+    target: null,
+    label: "Activate",
+  }
+]
+export const newFortifiedMenuItems: INewMenuItem[] = [
+  {
+    key: "newFortifiedMenuItems-0",
+    title: "set",
+    icon: null,
+    menuAction: MenuItemAction.SET,
+    target: null,
+    label: "Set",
+  }
+]
+export const newDiscardMenuItems: INewMenuItem[] = [
+  {
+    key: "newDiscardMenuItems_0",
+    title: "view",
+    icon: null,
+    menuAction: MenuItemAction.VIEW,
+    label: "View",
   },
 ]
+export const newEradicationMenuItems: INewMenuItem[] = [
+  {
+    key: "newEradicationMenuItems_0",
+    title: "view",
+    icon: null,
+    menuAction: MenuItemAction.VIEW,
+    label: "View",
+  },
+]
+
 export const cardMenuItems: IMenuItem[] = [
   {
     key: "0",

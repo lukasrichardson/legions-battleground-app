@@ -3,23 +3,26 @@ import Modal from "./Modal";
 import { useAppDispatch, useAppSelector } from "@/client/redux/hooks";
 import { setCreateRoomModalOpen } from "@/client/redux/modalsSlice";
 import { useRouter } from "next/navigation";
-import axios from "axios";
-import { Button } from "@/client/ui/button";
+import axios from "@/client/utils/http";
 import { Input } from "@/client/ui/input";
-import { Card, CardContent } from "@/client/ui/card";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/client/ui/select";
-import { fetchDecks } from "@/client/utils/api.utils";
+import { useDeckPickerOptions } from "@/client/hooks/useDeckPickerOptions";
 import { useAuth } from "@/client/hooks/useAuth";
+import { refreshSocketConnection } from "@/client/socket";
+import { InlineStatus } from "@/client/ui/inline-status";
+import LoadingState from "../LoadingState";
+import PublicDeckPickerField from "../PublicDeckPickerField";
+import PublicModalForm, { publicModalFieldClassName, publicModalInputClassName, publicModalLabelClassName } from "../PublicModalForm";
+import PublicFormSubmitButton from "../PublicFormSubmitButton";
+import PublicModalHeader from "../PublicModalHeader";
 
 const ModalConstants = {
   LoadingText: "Creating your game...",
   RoomNameLabelText: "Room Name",
-  YourNameLabelText: "Your Name",
+  YourNameLabelText: "Battleground username",
   DeckLabelText: "Deck",
   SandboxModeLabelText: "Sandbox Mode",
   CreateGameBtnText: "Create New Game",
   RoomPasswordLabelText: "Room Password (Optional)",
-  CreateGameDescription: "Set up a new game session and invite others to join",
 }
 
 export default function CreateRoomModal() {
@@ -34,9 +37,10 @@ export default function CreateRoomModal() {
   const [sandboxMode, setSandboxMode] = useState(true);
   const [deckId, setDeckId] = useState("");
   const [p2DeckId, setP2DeckId] = useState("");
-  const [decks, setDecks] = useState<{ name: string, _id: string }[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const auth = useAuth();
+  const { options: decks, loading: decksLoading, error: decksError } = useDeckPickerOptions(Boolean(createRoomModalOpen && isAuthenticated));
 
   const {
     LoadingText,
@@ -46,8 +50,23 @@ export default function CreateRoomModal() {
     SandboxModeLabelText,
     CreateGameBtnText,
     RoomPasswordLabelText,
-    CreateGameDescription,
   } = ModalConstants;
+
+  const resetForm = () => {
+    setRoomName("");
+    setPlayerName("");
+    setRoomPassword("");
+    setSandboxMode(true);
+    setDeckId("");
+    setP2DeckId("");
+    setError("");
+    setLoading(false);
+  };
+
+  const handleClose = () => {
+    resetForm();
+    dispatch(setCreateRoomModalOpen(false));
+  };
 
   const handleCreateRoom = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -62,22 +81,17 @@ export default function CreateRoomModal() {
     try {
       const res = await axios.post(`${window.location.origin}/createRoom`, {
         roomName,
-        playerName,
         sandboxMode,
         deckId,
         p2DeckId,
         roomPassword,
       });
-      const { roomName: newRoomName } = res.data;
-      router.push(`/play?room=${newRoomName}&playerName=${playerName}&deckId=${deckId}${roomPassword ? `&roomPassword=${roomPassword}` : ""}${p2DeckId ? `&p2DeckId=${p2DeckId}` : ""}`);
-      setRoomName("");
-      setPlayerName("");
-      setSandboxMode(false);
-      setDeckId("");
-      setP2DeckId("");
-      setRoomPassword("");
-      setLoading(false);
-      dispatch(setCreateRoomModalOpen(false));
+      const { roomName: newRoomName, playerName: alias, admissionToken } = res.data;
+      const query = new URLSearchParams({ room: newRoomName, playerName: alias, deckId });
+      if (p2DeckId) query.set("p2DeckId", p2DeckId);
+      await refreshSocketConnection(admissionToken);
+      router.push(`/play?${query.toString()}`);
+      handleClose();
     } catch (error: unknown) {
       if (error instanceof Error) {
         // Error handled by UI feedback
@@ -85,36 +99,28 @@ export default function CreateRoomModal() {
       } else {
         setError("Error: " + error || " An Error Occurred, try again");
       }
+    } finally {
       setLoading(false);
     }
   }
 
-  const getDecks = async () => {
-    fetchDecks((param: { name: string, _id: string }[]) => { setDecks(param) });
-  }
-
   useEffect(() => {
-    getDecks();
-  }, [])
+    if (!createRoomModalOpen) return;
+    setDeckId(decks[0]?._id || "");
+    const loadAlias = async () => {
+      try {
+        const response = await axios.get("/api/me/alias");
+        setPlayerName(response.data.alias || "");
+      } catch {
+        setPlayerName("");
+      }
+    };
+    if (isAuthenticated) void loadAlias();
+  }, [createRoomModalOpen, decks, isAuthenticated]);
 
   const onSandboxModeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setSandboxMode(e.target.checked);
   }
-
-  const renderLoading = () => (
-    <div className="flex flex-col items-center justify-center py-16">
-      <div className="relative">
-        <div className="w-16 h-16 border-4 border-white/20 rounded-full"></div>
-        <div className="absolute top-0 left-0 w-16 h-16 border-4 border-blue-500 border-t-transparent rounded-full animate-spin"></div>
-      </div>
-      <p className="text-lg text-white font-medium mt-6">{LoadingText}</p>
-      <div className="flex space-x-1 mt-4">
-        <div className="w-2 h-2 bg-blue-500 rounded-full animate-bounce"></div>
-        <div className="w-2 h-2 bg-blue-500 rounded-full animate-bounce" style={{ animationDelay: '0.1s' }}></div>
-        <div className="w-2 h-2 bg-blue-500 rounded-full animate-bounce" style={{ animationDelay: '0.2s' }}></div>
-      </div>
-    </div>
-  );
 
   const handleDeckChange = (selectedId: string) => {
     if (selectedId && selectedId !== deckId) {
@@ -129,106 +135,61 @@ export default function CreateRoomModal() {
   }
 
   const renderModalContent = () => (
-    <div className="w-full max-w-2xl mx-auto">
-      {/* Header Section */}
-      <div className="text-center mb-8">
-        <p className="text-gray-300 text-base max-w-md mx-auto leading-relaxed">{CreateGameDescription}</p>
-      </div>
-
-      {/* Form Card */}
-      <Card className="bg-white/10 border-white/20 backdrop-blur-sm shadow-2xl">
-        <CardContent className="p-6 sm:p-8">
+    <PublicModalForm>
           <form onSubmit={handleCreateRoom} className="space-y-6">
-            {/* Form Grid */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
               {/* Room Name */}
-              <div className="space-y-3">
-                <label className="block text-sm font-semibold text-white">
+              <div className={publicModalFieldClassName}>
+                <label htmlFor="create-room-name" className={publicModalLabelClassName}>
                   {RoomNameLabelText}
                 </label>
                 <Input
+                  id="create-room-name"
                   type="text"
                   value={roomName}
                   onChange={(e) => setRoomName(e.target.value)}
                   name="roomName"
                   autoComplete="on"
-                  className="bg-white/10 border-white/20 text-white placeholder:text-gray-400 focus:border-blue-500 focus:ring-blue-500/20 h-12 transition-all duration-200"
+                  className={publicModalInputClassName}
                   placeholder="Enter room name"
                   required
                 />
               </div>
 
               {/* Player Name */}
-              <div className="space-y-3">
-                <label className="block text-sm font-semibold text-white">
+              <div className={publicModalFieldClassName}>
+                <label htmlFor="create-room-username" className={publicModalLabelClassName}>
                   {YourNameLabelText}
                 </label>
                 <Input
+                  id="create-room-username"
                   type="text"
-                  value={playerName}
-                  onChange={(e) => setPlayerName(e.target.value)}
+                  value={playerName || auth?.user?.name || ""}
+                  readOnly
                   name="playerName"
                   autoComplete="on"
-                  className="bg-white/10 border-white/20 text-white placeholder:text-gray-400 focus:border-blue-500 focus:ring-blue-500/20 h-12 transition-all duration-200"
-                  placeholder="Enter your name"
-                  required
+                  className={publicModalInputClassName}
                 />
               </div>
             </div>
 
             {/* Deck  Section */}
-            <div className="space-y-3 flex justify-between flex-wrap">
-              <div>
-                <label className="block text-sm font-semibold text-white">
-                  {DeckLabelText}
-                </label>
-                <Select value={deckId} onValueChange={handleDeckChange}>
-                  <SelectTrigger className="h-6 w-32 text-xs bg-white/10 border-white/20 text-white">
-                    <SelectValue placeholder="Select deck" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      {decks.map((deckOption, index) => (
-                        <SelectItem key={deckOption._id + `${index}`} value={deckOption._id}>
-                          {deckOption.name}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div>
-                <label className="block text-sm font-semibold text-white">
-                  P2: {DeckLabelText}
-                </label>
-                <Select value={p2DeckId} onValueChange={handleP2DeckChange}>
-                  <SelectTrigger className="h-6 w-32 text-xs bg-white/10 border-white/20 text-white">
-                    <SelectValue placeholder="Select deck" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectGroup>
-                      {decks.map((deckOption, index) => (
-                        <SelectItem key={deckOption._id + `${index}`} value={deckOption._id}>
-                          {deckOption.name}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  </SelectContent>
-                </Select>
-              </div>
+            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+              <PublicDeckPickerField label={DeckLabelText} value={deckId} onValueChange={handleDeckChange} options={decks} loading={decksLoading} error={decksError} />
+              <PublicDeckPickerField label={`P2 ${DeckLabelText} (Optional)`} value={p2DeckId} onValueChange={handleP2DeckChange} options={decks} loading={decksLoading} error={decksError} />
             </div>
 
             {/* Room Password */}
-            <div className="space-y-3">
-              <label className="block text-sm font-semibold text-white">
+            <div className={publicModalFieldClassName}>
+              <label htmlFor="create-room-password" className={publicModalLabelClassName}>
                 {RoomPasswordLabelText}
               </label>
               <Input
+                id="create-room-password"
                 type="password"
                 value={roomPassword}
                 onChange={(e) => setRoomPassword(e.target.value)}
-                className="bg-white/10 border-white/20 text-white placeholder:text-gray-400 focus:border-blue-500 focus:ring-blue-500/20 h-12 transition-all duration-200"
+                className={publicModalInputClassName}
                 placeholder="Leave empty for no password"
               />
             </div>
@@ -237,90 +198,37 @@ export default function CreateRoomModal() {
             <div className="flex items-center space-x-3 p-4 bg-white/5 border border-white/10 rounded-lg">
               <div className="relative">
                 <input
+                  id="create-room-sandbox"
                   type="checkbox"
                   name="sandbox"
                   checked={sandboxMode}
                   onChange={onSandboxModeChange}
-                  disabled={process.env.NODE_ENV === "production"}
-                  className="w-5 h-5 text-blue-600 bg-white/10 border-white/20 rounded focus:ring-blue-500 focus:ring-2 opacity-50"
+                  className="w-5 h-5 text-blue-600 bg-white/10 border-white/20 rounded focus:ring-blue-500 focus:ring-2"
                 />
               </div>
               <div>
-                <label className="text-sm font-semibold text-white">{SandboxModeLabelText}</label>
-                <p className="text-xs text-gray-400">Currently enabled for all games</p>
+                <label htmlFor="create-room-sandbox" className="text-sm font-semibold text-white">{SandboxModeLabelText}</label>
+                <p className="text-xs text-gray-400">Enable free-form sandbox play, or disable it for a regular match.</p>
               </div>
             </div>
 
             {/* Error Display */}
-            {error && (
-              <div className="bg-red-500/20 border border-red-500/30 rounded-xl p-4">
-                <div className="flex items-center space-x-2">
-                  <svg className="w-5 h-5 text-red-400 flex-shrink-0" fill="currentColor" viewBox="0 0 20 20">
-                    <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clipRule="evenodd" />
-                  </svg>
-                  <p className="text-red-300 text-sm font-medium">{error}</p>
-                </div>
-              </div>
-            )}
+            {error && <InlineStatus variant="error">{error}</InlineStatus>}
 
             {/* Submit Button */}
-            <Button
-              type="submit"
-              className="w-full bg-gradient-to-r from-blue-600 to-blue-700 hover:from-blue-700 hover:to-blue-800 text-white font-semibold py-4 text-base rounded-xl shadow-lg hover:shadow-xl transition-all duration-200 transform hover:scale-[1.02] disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none"
-              disabled={loading}
-            >
-              {loading ? (
-                <div className="flex items-center justify-center gap-3">
-                  <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                  <span>Creating Game...</span>
-                </div>
-              ) : (
-                <div className="flex items-center justify-center gap-2">
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
-                  </svg>
-                  <span>{CreateGameBtnText}</span>
-                </div>
-              )}
-            </Button>
+            <PublicFormSubmitButton loading={loading} loadingLabel="Creating game…">
+              <span>{CreateGameBtnText}</span>
+            </PublicFormSubmitButton>
           </form>
-        </CardContent>
-      </Card>
-    </div>
+    </PublicModalForm>
   );
 
   return (
     <Modal
       open={createRoomModalOpen}
-      closeModal={() => {
-        dispatch(setCreateRoomModalOpen(false));
-        setRoomName("");
-        setPlayerName("");
-        setSandboxMode(true);
-        setDeckId("");
-        setLoading(false);
-      }}
-      modalHeader={
-        <div className="flex items-center justify-between w-full p-6 pb-0">
-          <div className="flex items-center space-x-3">
-            <div className="w-8 h-8 bg-gradient-to-br from-blue-500 to-blue-600 rounded-lg flex items-center justify-center">
-              <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
-              </svg>
-            </div>
-            <span className="text-xl font-bold text-white">{CreateGameBtnText}</span>
-          </div>
-          <button
-            onClick={() => dispatch(setCreateRoomModalOpen(false))}
-            className="text-gray-400 hover:text-white transition-colors duration-200 p-2 hover:bg-white/10 rounded-lg"
-          >
-            <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
-        </div>
-      }
-      modalContent={loading ? renderLoading() : renderModalContent()}
+      closeModal={handleClose}
+      modalHeader={<PublicModalHeader title={CreateGameBtnText} icon="create" onClose={handleClose} closeLabel="Close create game" />}
+      modalContent={loading ? <LoadingState label={LoadingText} className="min-h-64 border-white/20 bg-white/10" /> : renderModalContent()}
     />
   )
 }

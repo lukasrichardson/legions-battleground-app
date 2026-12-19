@@ -1,6 +1,6 @@
 "use-client";
 import { setState } from "../redux/gameStateSlice";
-import { setSide } from "../redux/clientGameStateSlice";
+import { setSide, setRoom as setRoomRedux, setHistoryState } from "../redux/clientGameStateSlice";
 import { useAppDispatch } from "../redux/hooks";
 import { socket } from "../socket";
 import { useCallback, useEffect, useState } from "react";
@@ -8,6 +8,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { usePathname } from 'next/navigation'
 import { setPhaseState } from "@/client/redux/phaseSlice";
 import { setState as setSequenceState } from "@/client/redux/sequenceSlice";
+import { PublicRoomsCollection, RoomStateForMembers } from "@/shared/interfaces/RoomInterface";
 
 export enum SOCKET_PAYLOAD_TYPE {
   gameEvent = "gameEvent",
@@ -15,18 +16,18 @@ export enum SOCKET_PAYLOAD_TYPE {
   roomEvent = "roomEvent",
   rooms = "rooms",
   "joinedGame" = "joinedGame",
+  gameHistoryEvent = "gameHistoryEvent"
 }
 
 export const useSocket = () => {
-  const [rooms, setRooms] = useState({});
-  const [room, setRoom] = useState<{ id: string, players: [], sandboxMode: boolean, password: string }>({ id: "", players: [], sandboxMode: true, password: "" });
+  const [rooms, setRooms] = useState<PublicRoomsCollection>({});
   const [joinedGame, setJoinedGame] = useState(false);
+  const [joinError, setJoinError] = useState<string | null>(null);
   const dispatch = useAppDispatch();
   const params = useSearchParams();
   const roomName = params.get("room");
   const playerName = params.get("playerName");
   const deckId = params.get("deckId");
-  const p2DeckId = params.get("p2DeckId");
   const router = useRouter();
   const pathname = usePathname();
 
@@ -37,26 +38,28 @@ export const useSocket = () => {
       resolving: payload.data.resolving,
     }))
   }
-  const handleRooms = (payload) => {
+  const handleRooms = (payload: PublicRoomsCollection) => {
     setRooms(payload);
-    if (roomName && payload?.[roomName]) {
-      if (
-        room.id !== payload[roomName].id ||
-        room.players !== payload[roomName].players ||
-        room.sandboxMode !== payload[roomName].sandboxMode ||
-        room.password !== payload[roomName].password
-      ) {
-        setRoom(payload[roomName]);
-      }
-    }
   }
   const handlePhaseEvent = (payload) => {
     dispatch(setPhaseState(payload.data));
   }
+  const handleSocketError = (payload: { message?: string }) => {
+    setJoinError(payload.message ?? "Unable to join this game.");
+  }
 
-  const handleRoomEvent = useCallback((payload) => {
+  const handleRoomEvent = useCallback((payload: RoomStateForMembers) => {
+    console.log("Received room event:", payload);
+    dispatch(setRoomRedux(payload));
     const p1 = payload?.players?.[socket.id]?.p1;
     dispatch(setSide(p1 ? "p1" : "p2"));
+  }, [dispatch])
+
+  const handleHistoryEvent = useCallback((payload) => {
+    dispatch(setHistoryState({
+      gameHistory: payload.gameHistory,
+      undoneHistory: payload.undoneHistory,
+    }))
   }, [dispatch])
 
   useEffect(() => {
@@ -64,6 +67,8 @@ export const useSocket = () => {
     socket.on(SOCKET_PAYLOAD_TYPE.phaseEvent, handlePhaseEvent)
     socket.on(SOCKET_PAYLOAD_TYPE.rooms, handleRooms)
     socket.on(SOCKET_PAYLOAD_TYPE.roomEvent, handleRoomEvent)
+    socket.on(SOCKET_PAYLOAD_TYPE.gameHistoryEvent, handleHistoryEvent);
+    socket.on("error", handleSocketError);
     if (!socket.connected) socket.connect();
 
     return () => {
@@ -71,18 +76,34 @@ export const useSocket = () => {
       socket.off(SOCKET_PAYLOAD_TYPE.phaseEvent, handlePhaseEvent)
       socket.off(SOCKET_PAYLOAD_TYPE.rooms, handleRooms)
       socket.off(SOCKET_PAYLOAD_TYPE.roomEvent, handleRoomEvent)
+      socket.off(SOCKET_PAYLOAD_TYPE.gameHistoryEvent, handleHistoryEvent);
+      socket.off("error", handleSocketError);
       if (socket.connected) socket.disconnect();
     }
+    // Keep one socket subscription for this hook's lifetime; changing handlers
+    // must not disconnect and reconnect an active game session.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
     if (pathname === "/play") {
-      if (!roomName || !playerName || !deckId) router.push("/");
-      if (!joinedGame) {
+      if (!roomName || !playerName || !deckId) {
+        router.push("/");
+        return;
+      }
+
+      const joinGame = () => {
+        if (joinedGame) return;
+        setJoinError(null);
         setJoinedGame(true);
-        socket.emit("joinGame", { roomName, playerName, deckId, p2DeckId })
+        socket.emit("joinGame", {});
       };
+
+      if (socket.connected) joinGame();
+      else socket.once("connect", joinGame);
+
+      return () => { socket.off("connect", joinGame); };
     }
-  }, [roomName, playerName, deckId, p2DeckId, pathname, router, joinedGame])
-  return { socket, rooms, room };
+  }, [roomName, playerName, deckId, pathname, router, joinedGame])
+  return { socket, rooms, joinError };
 }

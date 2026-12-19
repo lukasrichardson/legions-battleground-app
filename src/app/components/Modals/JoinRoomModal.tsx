@@ -3,19 +3,25 @@ import Modal from "./Modal";
 import { useAppDispatch, useAppSelector } from "@/client/redux/hooks";
 import { setJoinRoomModalOpen } from "@/client/redux/modalsSlice";
 import { useRouter } from "next/navigation";
-import axios from "axios";
-import { Card, CardContent } from "@/client/ui/card";
+import axios from "@/client/utils/http";
 import { Button } from "@/client/ui/button";
 import { Input } from "@/client/ui/input";
 import { useAuth } from "@/client/hooks/useAuth";
 import { signIn } from "next-auth/react";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/client/ui/select";
-import { fetchDecks } from "@/client/utils/api.utils";
+import { useDeckPickerOptions } from "@/client/hooks/useDeckPickerOptions";
+import { refreshSocketConnection } from "@/client/socket";
+import { InlineStatus } from "@/client/ui/inline-status";
+import AppIcon from "../AppIcon";
+import LoadingState from "../LoadingState";
+import PublicDeckPickerField from "../PublicDeckPickerField";
+import PublicModalForm, { publicModalFieldClassName, publicModalInputClassName, publicModalLabelClassName } from "../PublicModalForm";
+import PublicFormSubmitButton from "../PublicFormSubmitButton";
+import PublicModalHeader from "../PublicModalHeader";
 
 const ModalConstants = {
   LoadingText: "Loading...",
   RoomNameLabelText: "Room Name",
-  YourNameLabelText: "Your Name",
+  YourNameLabelText: "Battleground username",
   DeckLabelText: "Deck",
   SandboxModeLabelText: "Sandbox Mode",
   CreateGameBtnText: "Create Game",
@@ -34,7 +40,8 @@ export default function JoinRoomModal() {
   const [error, setError] = useState("");
   const [deckId, setDeckId] = useState("");
   const [loading, setLoading] = useState(false);
-  const [decks, setDecks] = useState<{name: string, _id: string}[]>([]);
+  const auth = useAuth();
+  const { options: decks, loading: decksLoading, error: decksError } = useDeckPickerOptions(Boolean(joinRoomModalOpen && isAuthenticated));
 
   const {
     LoadingText,
@@ -44,6 +51,19 @@ export default function JoinRoomModal() {
     RoomPasswordLabelText,
     DeckLabelText
   } = ModalConstants;
+
+  const resetForm = () => {
+    setPlayerName("");
+    setRoomPassword("");
+    setDeckId("");
+    setError("");
+    setLoading(false);
+  };
+
+  const handleClose = () => {
+    resetForm();
+    dispatch(setJoinRoomModalOpen(null));
+  };
 
   const handleJoinRoom = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -60,17 +80,14 @@ export default function JoinRoomModal() {
     try {
       const res = await axios.post(`${window.location.origin}/joinRoom`, {
         roomName: joinRoomModalOpen,
-        playerName,
         deckId,
         roomPassword
       });
-      const { roomName: newRoomName } = res.data;
-      router.push(`/play?room=${newRoomName}&playerName=${playerName}&deckId=${deckId}${roomPassword ? `&roomPassword=${roomPassword}` : ""}`);
-      dispatch(setJoinRoomModalOpen(null));
-      setPlayerName("");
-      setRoomPassword("");
-      setDeckId("");
-      setError("");
+      const { roomName: newRoomName, playerName: alias, admissionToken } = res.data;
+      const query = new URLSearchParams({ room: newRoomName, playerName: alias, deckId });
+      await refreshSocketConnection(admissionToken);
+      router.push(`/play?${query.toString()}`);
+      handleClose();
     } catch (err: unknown) {
       if (err instanceof Error) {
         setError(err.message || "Invalid request. Please check your inputs.");
@@ -82,42 +99,32 @@ export default function JoinRoomModal() {
     }
   }
 
-  const getDecks = async () => {
-      fetchDecks((param: {name: string, _id: string}[]) => {setDecks(param)});
-    }
-  
   useEffect(() => {
-    getDecks();
-  }, [])
+    if (!joinRoomModalOpen) return;
+    const loadAlias = async () => {
+      try {
+        const response = await axios.get("/api/me/alias");
+        setPlayerName(response.data.alias || "");
+      } catch {
+        setPlayerName("");
+      }
+    };
+    if (isAuthenticated) void loadAlias();
+  }, [isAuthenticated, joinRoomModalOpen])
 
   const renderAuthRequired = () => (
     <div className="w-full max-w-md mx-auto text-center">
       <div className="inline-flex items-center justify-center w-16 h-16 bg-gradient-to-br from-yellow-500 to-yellow-600 rounded-2xl mb-4 shadow-lg">
-        <svg className="w-8 h-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-        </svg>
+        <AppIcon name="sign-in-required" className="text-white" size={32} />
       </div>
       <h2 className="text-2xl font-bold text-white mb-3">Sign In Required</h2>
       <p className="text-gray-300 mb-6">You need to be signed in to join a room.</p>
       <Button 
         onClick={() => signIn()}
-        className="w-full bg-gradient-to-r from-green-500 to-green-600 hover:from-green-600 hover:to-green-700 text-white font-medium py-3 px-6 rounded-lg transition-all duration-200 shadow-lg"
+        className="w-full border border-sky-200/45 bg-[#246fb8] px-6 py-3 font-semibold text-white shadow-[0_0_14px_rgba(79,169,255,.22)] transition hover:bg-[#338de0]"
       >
         Sign In
       </Button>
-    </div>
-  );
-
-  const renderLoading = () => (
-    <div className="max-w-2xl mx-auto p-6">
-      <Card className="bg-white/5 backdrop-blur-sm border border-white/10 shadow-2xl">
-        <CardContent className="p-8">
-          <div className="flex items-center justify-center gap-3 text-white">
-            <div className="w-6 h-6 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-            <span className="text-lg">{LoadingText}</span>
-          </div>
-        </CardContent>
-      </Card>
     </div>
   );
 
@@ -128,145 +135,78 @@ export default function JoinRoomModal() {
   }
 
   const renderModalContent = () => (
-    <div className="max-w-2xl mx-auto p-6">
-      <Card className="bg-white/5 backdrop-blur-sm border border-white/10 shadow-2xl">
-        <CardContent className="p-8">
+    <PublicModalForm>
           <form onSubmit={handleJoinRoom} className="space-y-6">
             {/* Room Name Input */}
-            <div className="space-y-2">
-              <label className="block text-sm font-medium text-gray-200">
+            <div className={publicModalFieldClassName}>
+              <label htmlFor="join-room-name" className={publicModalLabelClassName}>
                 {RoomNameLabelText}
               </label>
               <Input
+                id="join-room-name"
                 type="text"
                 value={joinRoomModalOpen}
                 disabled={true}
                 name="roomName"
-                className="w-full bg-white/10 border-white/20 text-white placeholder-gray-400 rounded-xl h-12 px-4 disabled:opacity-60 disabled:cursor-not-allowed"
+                className={publicModalInputClassName}
               />
             </div>
 
             {/* Grid Layout for Name and Password */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               {/* Player Name Input */}
-              <div className="space-y-2">
-                <label className="block text-sm font-medium text-gray-200">
+              <div className={publicModalFieldClassName}>
+                <label htmlFor="join-room-username" className={publicModalLabelClassName}>
                   {YourNameLabelText}
                 </label>
                 <Input
+                  id="join-room-username"
                   type="text"
-                  value={playerName}
-                  onChange={(e) => setPlayerName(e.target.value)}
+                  value={playerName || auth?.user?.name || ""}
+                  disabled={true}
                   name="playerName"
                   autoComplete="on"
                   autoFocus
-                  placeholder="Enter your name"
-                  className="w-full bg-white/10 border-white/20 text-white placeholder-gray-400 rounded-xl h-12 px-4 focus:border-blue-400 focus:ring-2 focus:ring-blue-400/20 transition-all duration-200"
-                  required
+                  className={publicModalInputClassName}
                 />
               </div>
 
               {/* Room Password Input */}
-              <div className="space-y-2">
-                <label className="block text-sm font-medium text-gray-200">
+              <div className={publicModalFieldClassName}>
+                <label htmlFor="join-room-password" className={publicModalLabelClassName}>
                   {RoomPasswordLabelText}
                 </label>
                 <Input
+                  id="join-room-password"
                   type="password"
                   value={roomPassword}
                   onChange={(e) => setRoomPassword(e.target.value)}
                   placeholder="Optional"
-                  className="w-full bg-white/10 border-white/20 text-white placeholder-gray-400 rounded-xl h-12 px-4 focus:border-blue-400 focus:ring-2 focus:ring-blue-400/20 transition-all duration-200"
+                  className={publicModalInputClassName}
                 />
               </div>
             </div>
 
             {/* Deck  Section */}
-            <div className="space-y-3">
-              <label className="block text-sm font-semibold text-white">
-                {DeckLabelText}
-              </label>
-              <Select value={deckId} onValueChange={handleDeckChange}>
-                <SelectTrigger className="h-6 w-32 text-xs bg-white/10 border-white/20 text-white">
-                  <SelectValue placeholder="Select deck" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    <SelectLabel>Your Decks</SelectLabel>
-                    {decks.map((deckOption, index) => (
-                      <SelectItem key={deckOption._id + `${index}`} value={deckOption._id}>
-                        {deckOption.name}
-                      </SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
-            </div>
+            <PublicDeckPickerField label={DeckLabelText} value={deckId} onValueChange={handleDeckChange} options={decks} loading={decksLoading} error={decksError} />
 
             {/* Error Display */}
-            {error && (
-              <div className="bg-red-500/10 border border-red-400/20 rounded-xl p-4">
-                <div className="text-red-300 text-sm font-medium">{error}</div>
-              </div>
-            )}
+            {error && <InlineStatus variant="error">{error}</InlineStatus>}
 
             {/* Submit Button */}
-            <Button 
-              type="submit" 
-              className="w-full bg-gradient-to-r from-green-600 to-green-700 hover:from-green-700 hover:to-green-800 text-white font-semibold py-4 text-base rounded-xl shadow-lg hover:shadow-xl transition-all duration-200 transform hover:scale-[1.02] disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none"
-              disabled={loading}
-            >
-              {loading ? (
-                <div className="flex items-center justify-center gap-3">
-                  <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                  <span>Joining Room...</span>
-                </div>
-              ) : (
-                <div className="flex items-center justify-center gap-2">
-                  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 16l-4-4m0 0l4-4m-4 4h14m-5 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h7a3 3 0 013 3v1" />
-                  </svg>
-                  <span>{JoinRoomBtnText}</span>
-                </div>
-              )}
-            </Button>
+            <PublicFormSubmitButton loading={loading} loadingLabel="Joining room…">
+              <AppIcon name="join-room" size={20} />
+              <span>{JoinRoomBtnText}</span>
+            </PublicFormSubmitButton>
           </form>
-        </CardContent>
-      </Card>
-    </div>
+    </PublicModalForm>
   );
   return (
     <Modal
       open={joinRoomModalOpen !== null}
-      closeModal={() => {
-        dispatch(setJoinRoomModalOpen(null));
-        setPlayerName("");
-        setRoomPassword("");
-        setDeckId("");
-        setError("");
-        setLoading(false);
-      }}
-      modalHeader={
-        <div className="flex items-center justify-between w-full p-6 pb-0">
-          <div className="flex items-center space-x-3">
-            <div className="w-8 h-8 bg-gradient-to-br from-green-500 to-green-600 rounded-lg flex items-center justify-center">
-              <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 16l-4-4m0 0l4-4m-4 4h14m-5 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013 3v1" />
-              </svg>
-            </div>
-            <span className="text-xl font-bold text-white">{JoinRoomBtnText}</span>
-          </div>
-          <button
-            onClick={() => dispatch(setJoinRoomModalOpen(null))}
-            className="text-gray-400 hover:text-white transition-colors duration-200 p-2 hover:bg-white/10 rounded-lg"
-          >
-            <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
-        </div>
-      }
-      modalContent={loading ? renderLoading() : (!isAuthenticated ? renderAuthRequired() : renderModalContent())}
+      closeModal={handleClose}
+      modalHeader={<PublicModalHeader title={JoinRoomBtnText} icon="join-room" tone="green" onClose={handleClose} closeLabel="Close join room" />}
+      modalContent={loading ? <LoadingState label={LoadingText} className="min-h-64 border-white/20 bg-white/10" /> : (!isAuthenticated ? renderAuthRequired() : renderModalContent())}
     />
   )
 }

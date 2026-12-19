@@ -1,265 +1,106 @@
+import { copyPublishedDeck } from "../services/api/DeckPublicationService";
 import { ExpressApp } from "../interfaces/ExpressTypes";
-import { requireAuth, optionalAuth, AuthenticatedRequest } from '../middleware/auth';
-import {Response} from 'express';
-import { getDatabase } from '../utils/database.util';
-import { ObjectId } from 'mongodb';
-import { DeckResponse } from "@/shared/interfaces/DeckResponse";
+import { requireAuth, AuthenticatedRequest } from "../middleware/auth";
+import { Response } from "express";
+import { normalizeDeck, SPECIAL_DECK_FIELDS } from "@/shared/deckComposition";
+import { parseDeckUpdateInput, validateDeckCompositionByIds } from "../services/api/DeckValidationService";
+import { applyDeckJsonPatch, EditableDeckSnapshot } from "../services/api/DeckPatchService";
+import {
+  createNewDeck,
+  duplicateDeckById,
+  getDeckById,
+  getDecksForPlayer,
+  getDeckListSummariesForPlayer,
+  getRecentDeckListSummariesForPlayer,
+  getFilterOptionsForPlayerDecks,
+  updateDeckById,
+  deleteDeckById
+} from "../services/api/DecksService";
+
+import { deckErrorHandler, sendCreatedDeck } from "./deckResponses";
+import { DeckServiceError } from "../services/api/DeckServiceError";
 
 export default function decksController(app: ExpressApp) {
-  app.get("/api/decks", optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
-    const db = getDatabase();
-    
-    // Filter decks by userId if user is authenticated
-    const query = req.user?.id ? { userId: req.user.id } : {};
-    const decks = await db.collection("decks").find(query).toArray();
-    
+  app.get("/api/decks", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const { legion } = req.query;
+    const decks = req.query.view === "recent"
+      ? await getRecentDeckListSummariesForPlayer(req.user!)
+      : req.query.view === "summary"
+        ? await getDeckListSummariesForPlayer(req.user!, legion as string | string[] | undefined)
+        : await getDecksForPlayer(req.user!, legion as string | string[] | undefined);
+
     return res.send(decks);
-  }
-  );
-  
-  app.get("/api/decks/:deckId", optionalAuth, async (req: AuthenticatedRequest, res: Response) => {
-    const db = getDatabase();
+  });
+
+  app.get("/api/decks/filterOptions", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const legion = await getFilterOptionsForPlayerDecks(req.user!);
+    return res.send({ legion });
+  });
+
+  app.get("/api/decks/:deckId", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     const deckId = req.params.deckId.toString();
-    if (!deckId || deckId === "undefined") return res.status(400).send("Deck ID is required");
-    
-    let deck;
-    if (deckId.length > 6) {
-      const query = req.user?.id 
-        ? { _id: new ObjectId(deckId), userId: req.user.id }
-        : { _id: new ObjectId(deckId) };
-      deck = await db.collection("decks").findOne(query);
-    } else {
-      const query = req.user?.id 
-        ? { id: deckId, userId: req.user.id }
-        : { id: deckId };
-      deck = await db.collection("decks").findOne(query);
-    }
-    
+    if (!deckId || deckId === "undefined") throw new DeckServiceError("invalid_input", "Deck ID is required");
+
+    const deck = await getDeckById(req.user!, deckId);
+
     if (!deck) {
-      return res.status(404).send("Deck not found");
+      throw new DeckServiceError("not_found", "Deck not found");
     }
     return res.send(deck);
-  }
-  );
+  });
 
   app.patch("/api/decks/:deckId", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
-    const db = getDatabase();
-    const deckId = Array.isArray(req.params.deckId) ? req.params.deckId[0] : req.params.deckId;
-    if (!deckId) return res.status(400).send("Deck ID is required");
-    
-    // Check if deck exists and belongs to user
-    const existingDeck = await db.collection("decks").findOne({ 
-      _id: new ObjectId(deckId),
-      userId: req.user!.id 
-    });
-    
+    const deckId = req.params.deckId?.toString();
+    if (!deckId) throw new DeckServiceError("invalid_input", "Deck ID is required");
+
+    const existingDeck = await getDeckById(req.user!, deckId);
     if (!existingDeck) {
-      return res.status(404).send("Deck not found or you don't have permission to edit this deck");
+      throw new DeckServiceError("not_found", "Deck not found or you don't have permission to edit this deck");
     }
-    
-    const updatedDeck = {
-      ...req.body,
-      updated_at: new Date(),
+
+    const patchSnapshot: EditableDeckSnapshot = {
+      name: existingDeck.name,
+      subtitle: existingDeck.subtitle,
+      legion: existingDeck.legion,
+      cards_in_deck: existingDeck.cards_in_deck.map((id) => id.toString()),
+      side_deck: (existingDeck.side_deck ?? []).map((id) => id.toString()),
+      warlords: existingDeck.warlords.map((id) => id.toString()),
+      synergies: existingDeck.synergies.map((id) => id.toString()),
+      veilRealms: existingDeck.veilRealms.map((id) => id.toString()),
+      guardians: existingDeck.guardians.map((id) => id.toString()),
+      tokens: existingDeck.tokens.map((id) => id.toString()),
     };
-    delete updatedDeck._id;
-    
-    const result = await db.collection("decks").updateOne({ 
-      _id: new ObjectId(deckId),
-      userId: req.user!.id 
-    }, {
-      $set: {...updatedDeck}
-    });
-    
-    if (result.modifiedCount === 0) {
-      return res.status(404).send("Deck not found or no changes made");
+    const updateInput = req.is("application/json-patch+json")
+      ? parseDeckUpdateInput(applyDeckJsonPatch(patchSnapshot, req.body))
+      : parseDeckUpdateInput(req.body);
+    const candidateDeck = normalizeDeck({ ...existingDeck, ...updateInput });
+    const updatesComposition = "cards_in_deck" in updateInput || "side_deck" in updateInput || "legion" in updateInput
+      || SPECIAL_DECK_FIELDS.some((field) => field in updateInput);
+    if (updatesComposition) await validateDeckCompositionByIds(candidateDeck);
+    const updatedDeck = await updateDeckById(req.user!, deckId, updateInput);
+    if (!updatedDeck) {
+      throw new DeckServiceError("not_found", "Deck not found or you don't have permission to edit this deck");
     }
-    return res.send({...updatedDeck, _id: deckId});
-  }
-  );
+
+    return res.send(updatedDeck);
+  });
 
   app.post("/api/decks/:deckId/duplicate", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
-    try {
-
-      const db = getDatabase();
-      
-      // Check if deck with same deckId
-      const deckId = Array.isArray(req.params.deckId) ? req.params.deckId[0] : req.params.deckId;
-      const existingDeck: DeckResponse = await db.collection<DeckResponse>("decks").findOne({ 
-        _id: new ObjectId(deckId),
-      });
-      if (!existingDeck) {
-        return res.status(409).json({ 
-          error: "Conflict", 
-          message: `cant find deck with deck with id "${req.params.deckId}"` 
-        });
-      }
-
-      // Create the new deck object with userId
-      const newDeck: DeckResponse = {
-        ...existingDeck,
-        name: existingDeck.name + " Copy",
-        created_at: new Date(),
-        updated_at: new Date(),
-      };
-      delete newDeck._id;
-
-      // Insert the deck into MongoDB
-      const result = await db.collection("decks").insertOne(newDeck);
-      
-      if (!result.insertedId) {
-        return res.status(500).json({ 
-          error: "Internal server error", 
-          message: "Failed to create deck in database" 
-        });
-      }
-
-      // Return success response with deck ID
-      return res.status(201).json({
-        success: true,
-        message: "Deck created successfully",
-        deck: {
-          _id: result.insertedId,
-          name: newDeck.name,
-          subtitle: newDeck.subtitle,
-          legion: newDeck.legion,
-          userId: newDeck.userId,
-          created_at: newDeck.created_at
-        }
-      });
-
-    } catch (error: unknown) {
-      console.error("Error creating deck:", error);
-      
-      // Handle specific MongoDB errors
-      if (error && typeof error === 'object' && 'code' in error && error.code === 11000) {
-        return res.status(409).json({ 
-          error: "Conflict", 
-          message: "A deck with this ID or name already exists" 
-        });
-      }
-      
-      // Handle connection errors
-      if (error && typeof error === 'object' && 'name' in error && 
-          (error.name === 'MongoNetworkError' || error.name === 'MongoTimeoutError')) {
-        return res.status(503).json({ 
-          error: "Service unavailable", 
-          message: "Database connection failed. Please try again later." 
-        });
-      }
-
-      // Generic server error
-      return res.status(500).json({ 
-        error: "Internal server error", 
-        message: "An unexpected error occurred while creating the deck" 
-      });
-    }
+    return sendCreatedDeck(res, await duplicateDeckById(req.user!, req.params.deckId.toString()));
   });
 
   app.post("/api/decks", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
-    try {
-      // Input validation
-      if (!req.body.name || typeof req.body.name !== 'string' || req.body.name.trim() === '') {
-        return res.status(400).json({ 
-          error: "Validation failed", 
-          message: "Deck name is required and must be a non-empty string" 
-        });
-      }
-
-      if (!req.body.legion || typeof req.body.legion !== 'string' || req.body.legion.trim() === '') {
-        return res.status(400).json({ 
-          error: "Validation failed", 
-          message: "Legion is required and must be a non-empty string" 
-        });
-      }
-
-      const db = getDatabase();
-      
-      // Check if deck with same name already exists for this user
-      const existingDeck = await db.collection("decks").findOne({ 
-        name: req.body.name.trim(),
-        userId: req.user!.id 
-      });
-      if (existingDeck) {
-        return res.status(409).json({ 
-          error: "Conflict", 
-          message: `You already have a deck with name "${req.body.name}"` 
-        });
-      }
-
-      // Create the new deck object with userId
-      const newDeck = {
-        name: req.body.name.trim(),
-        subtitle: "",
-        legion: req.body.legion.trim(),
-        userId: req.user!.id,
-        cards_in_deck: [],
-        created_at: new Date(),
-        updated_at: new Date(),
-      };
-
-      // Insert the deck into MongoDB
-      const result = await db.collection("decks").insertOne(newDeck);
-      
-      if (!result.insertedId) {
-        return res.status(500).json({ 
-          error: "Internal server error", 
-          message: "Failed to create deck in database" 
-        });
-      }
-
-      // Return success response with deck ID
-      return res.status(201).json({
-        success: true,
-        message: "Deck created successfully",
-        deck: {
-          _id: result.insertedId,
-          name: newDeck.name,
-          subtitle: newDeck.subtitle,
-          legion: newDeck.legion,
-          userId: newDeck.userId,
-          created_at: newDeck.created_at
-        }
-      });
-
-    } catch (error: unknown) {
-      console.error("Error creating deck:", error);
-      
-      // Handle specific MongoDB errors
-      if (error && typeof error === 'object' && 'code' in error && error.code === 11000) {
-        return res.status(409).json({ 
-          error: "Conflict", 
-          message: "A deck with this ID or name already exists" 
-        });
-      }
-      
-      // Handle connection errors
-      if (error && typeof error === 'object' && 'name' in error && 
-          (error.name === 'MongoNetworkError' || error.name === 'MongoTimeoutError')) {
-        return res.status(503).json({ 
-          error: "Service unavailable", 
-          message: "Database connection failed. Please try again later." 
-        });
-      }
-
-      // Generic server error
-      return res.status(500).json({ 
-        error: "Internal server error", 
-        message: "An unexpected error occurred while creating the deck" 
-      });
-    }
+    return sendCreatedDeck(res, await createNewDeck(req.user!, req.body));
   });
 
-  app.delete("/api/decks/:deckId", requireAuth,  async (req: AuthenticatedRequest, res: Response) => {
-    const db = getDatabase();
-    const deckId = Array.isArray(req.params.deckId) ? req.params.deckId[0] : req.params.deckId;
-    if (!deckId) return res.status(400).send("Deck ID is required");
-    const result = await db.collection("decks").deleteOne({ 
-      _id: new ObjectId(deckId),
-      userId: req.user.id
-    });
-    if (result.deletedCount === 0) {
-      return res.status(404).send("Deck not found or you don't have permission to delete this deck");
-    }
+  app.post("/api/decks/:publishedDeckId", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    return sendCreatedDeck(res, await copyPublishedDeck(req.user!, req.params.publishedDeckId.toString()));
+  });
+
+  app.delete("/api/decks/:deckId", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const deckId = req.params.deckId?.toString();
+    await deleteDeckById(req.user!, deckId);
     return res.send({ success: true });
   });
+  app.use("/api/decks", deckErrorHandler);
 }

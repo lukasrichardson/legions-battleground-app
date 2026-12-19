@@ -1,12 +1,15 @@
 "use client";
 
-import FullPage from "../components/FullPage";
+import { DndProvider } from "react-dnd";
 import { CardGallery } from "./CardGallery";
+import { HTML5Backend } from "react-dnd-html5-backend";
+import CardDragPreview from "@/app/components/Card/CardDragPreview";
 
 export default function Page() {
   return (
-    <FullPage showBreadcrumbs={true}>
-      <CardGallery />
-    </FullPage>
+    <DndProvider backend={HTML5Backend}>
+        <CardDragPreview />
+        <CardGallery />
+    </DndProvider>
   );
 }

@@ -1,7 +1,11 @@
-import {
-  // useAppDispatch, 
-  useAppSelector } from "@/client/redux/hooks";
+import { useAppDispatch, useAppSelector } from "@/client/redux/hooks";
 import { CARD_TARGET } from "@/shared/enums/CardTarget";
+import { MatchStatus } from "@/shared/enums/Match";
+import { GAME_EVENT } from "@/shared/enums/GameEvent";
+import { emitGameEvent } from "@/client/utils/emitEvent";
+import { setCardForSelectingZone, setSelectingZone, setSelectionFeedback } from "@/client/redux/clientGameStateSlice";
+import MatchStatusBar from "./MatchStatusBar";
+import useIsMobile from "@/client/hooks/useIsMobile";
 // import { GAME_EVENT } from '@/shared/enums/GameEvent';
 import {
   // renderAP,
@@ -17,6 +21,8 @@ import {
 // import { emitGameEvent } from "@/client/utils/emitEvent";
 
 export default function PlayArea({ }) {
+  const dispatch = useAppDispatch();
+  const compactScreen = useIsMobile(1101);
   // const dispatch = useAppDispatch();
   const gameState = useAppSelector((state) => state.gameState);
   const clientGameState = useAppSelector((state) => state.clientGameState);
@@ -54,16 +60,30 @@ export default function PlayArea({ }) {
     p1PlayerRevealed,
   } = gameState;
   const { side } = clientGameState;
+  const { selectingZone, cardForSelectingZone, selectionFeedback } = clientGameState;
   const p1 = side === "p1";
+  const regularMode = !gameState.sandboxMode;
+  const openingHandsPending = !gameState.sandboxMode && !gameState.started && [MatchStatus.ReadyCheck, MatchStatus.Rps, MatchStatus.FirstPlayerChoice].includes(gameState.matchStatus);
   // const goToNextPhase = () => {
   //   emitGameEvent({ type: GAME_EVENT.nextPhase, data: null });
   // }
   // const nextPhaseMap = rpsWinner === "p1" ? NextPhaseP1Wins : NextPhaseP2Wins;
 
   return (
-    <div className="relative flex flex-col w-[80%] h-full overflow-visible">
-      {RenderHand({ items: p1 ? p2PlayerHand : p1PlayerHand, cardTarget: p1 ? CARD_TARGET.P2_PLAYER_HAND : CARD_TARGET.P1_PLAYER_HAND, p1 })}
-      <div className="w-full h-[40%] grid grid-rows-3 grid-cols-8">
+    <div className={(regularMode ? "relative grid h-full w-[calc(100%-var(--game-sidebar-width,248px))] max-[1100px]:w-[calc(100%-56px)] grid-rows-[60px_minmax(0,1fr)_64px_minmax(0,1fr)_60px] overflow-visible" : "relative flex h-full w-[calc(100%-var(--game-sidebar-width,248px))] max-[1100px]:w-[calc(100%-56px)] flex-col overflow-visible") + " game-play-area"} aria-label="Battlefield">
+      {selectingZone && cardForSelectingZone && (
+        <aside aria-live="polite" className="absolute right-2 top-2 z-40 hidden max-w-[min(21rem,calc(100%-1rem))] border border-yellow-200/55 bg-slate-950/95 p-2 text-xs text-yellow-50 shadow-xl backdrop-blur max-[1100px]:flex max-[1100px]:items-center max-[1100px]:gap-2">
+          <div className="min-w-0"><strong className="block truncate">{cardForSelectingZone.name}</strong><span>{selectionFeedback || `Choose an empty ${selectingZone} zone.`}</span></div>
+          <button type="button" className="min-h-11 shrink-0 border border-yellow-100/50 px-3 font-semibold touch-feedback" onClick={() => { dispatch(setSelectingZone(null)); dispatch(setCardForSelectingZone(null)); dispatch(setSelectionFeedback(null)); }}>Cancel</button>
+        </aside>
+      )}
+      <div className={regularMode ? "relative min-h-0" : "contents"}>
+        {openingHandsPending ? <OpeningHandPlaceholder compact={regularMode} opponent /> : <RenderHand compact={regularMode || compactScreen} items={p1 ? p2PlayerHand : p1PlayerHand} cardTarget={p1 ? CARD_TARGET.P2_PLAYER_HAND : CARD_TARGET.P1_PLAYER_HAND} p1={p1} />}
+      </div>
+      <div
+        className={regularMode ? "battlefield-grid battlefield-grid--opponent grid min-h-0 w-full grid-rows-3" : "battlefield-grid battlefield-grid--opponent h-[40%] w-full grid grid-rows-3"}
+        data-board-position="opponent"
+      >
 
         {renderCardZone(p1 ? p2PlayerEradication : p1PlayerEradication, p1 ? CARD_TARGET.P2_PLAYER_ERADICATION : CARD_TARGET.P1_PLAYER_ERADICATION, "Eradication")}
         {renderCardRowUpsideDown(p1 ? p2PlayerFortifieds : p1PlayerFortifieds, p1 ? CARD_TARGET.P2_PLAYER_FORTIFIED : CARD_TARGET.P1_PLAYER_FORTIFIED, "Fortified")}
@@ -97,7 +117,19 @@ export default function PlayArea({ }) {
           </button>
         </div></> : null}
       </div> */}
-      <div className="w-full h-[40%] grid grid-rows-3 grid-cols-8">
+      {regularMode && <MatchStatusBar
+        variant="board"
+        status={gameState.matchStatus}
+        phase={gameState.currentPhase}
+        turn={gameState.turnNumber}
+        activeSide={gameState.activePlayer}
+        canAdvance={clientGameState.side === gameState.activePlayer && [MatchStatus.PreGame, MatchStatus.InProgress].includes(gameState.matchStatus)}
+        onAdvance={() => emitGameEvent({ type: GAME_EVENT.advancePhase, data: null })}
+      />}
+      <div
+        className={regularMode ? "battlefield-grid battlefield-grid--player grid min-h-0 w-full grid-rows-3" : "battlefield-grid battlefield-grid--player h-[40%] w-full grid grid-rows-3"}
+        data-board-position="player"
+      >
         {renderCardZone(p1 ? p1PlayerVeilRealm : p2PlayerVeilRealm, p1 ? CARD_TARGET.P1_PLAYER_VEIL_REALM : CARD_TARGET.P2_PLAYER_VEIL_REALM, "Veil / Realm")}
         {renderCardZone(p1 ? p1PlayerWarlord : p2PlayerWarlord, p1 ? CARD_TARGET.P1_PLAYER_WARLORD : CARD_TARGET.P2_PLAYER_WARLORD, "Warlord")}
         {renderCardRow(p1 ? p1PlayerWarriors : p2PlayerWarriors, p1 ? CARD_TARGET.P1_PLAYER_WARRIOR : CARD_TARGET.P2_PLAYER_WARRIOR, "Warrior")}
@@ -111,7 +143,15 @@ export default function PlayArea({ }) {
         {renderCardRow(p1 ? p1PlayerFortifieds : p2PlayerFortifieds, p1 ? CARD_TARGET.P1_PLAYER_FORTIFIED : CARD_TARGET.P2_PLAYER_FORTIFIED, "Fortified")}
         {renderCardZone(p1 ? p1PlayerEradication : p2PlayerEradication, p1 ? CARD_TARGET.P1_PLAYER_ERADICATION : CARD_TARGET.P2_PLAYER_ERADICATION, "Eradication")}
       </div>
-      {RenderHand({ items: p1 ? p1PlayerHand : p2PlayerHand, cardTarget: p1 ? CARD_TARGET.P1_PLAYER_HAND : CARD_TARGET.P2_PLAYER_HAND, p1 })}
+      <div className={regularMode ? "relative min-h-0" : "contents"}>
+        {openingHandsPending ? <OpeningHandPlaceholder compact={regularMode} /> : <RenderHand compact={regularMode || compactScreen} items={p1 ? p1PlayerHand : p2PlayerHand} cardTarget={p1 ? CARD_TARGET.P1_PLAYER_HAND : CARD_TARGET.P2_PLAYER_HAND} p1={p1} />}
+      </div>
     </div>
   )
+}
+
+function OpeningHandPlaceholder({ opponent = false, compact = false }: { opponent?: boolean, compact?: boolean }) {
+  return <div className={`flex ${compact ? "h-full" : "h-[10%]"} items-center justify-center border-y border-dashed border-cyan-100/15 bg-slate-950/20 text-xs text-slate-400`}>
+    {opponent ? "Opponent opening hand is dealt after Rock Paper Scissors." : "Opening hand is dealt after Rock Paper Scissors."}
+  </div>;
 }

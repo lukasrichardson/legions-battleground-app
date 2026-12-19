@@ -2,19 +2,19 @@ import { Response } from "express";
 import axios from "axios";
 import { requireAuth, AuthenticatedRequest } from "../middleware/auth";
 import { ExpressApp } from "../interfaces/ExpressTypes";
-import { DeckResponse } from "../../shared/interfaces/DeckResponse";
+import type { ToolboxDeckResponse } from "../../shared/interfaces/DeckResponse";
 import { parseToolboxDeckId } from "../../shared/parseToolboxDeckId";
-import { fetchToolboxDeckById } from "../utils/game.util";
 import { encryptSecret, decryptSecret, stripAppPasswordSpaces } from "../utils/ltbCredentials.util";
-import { assertLtbHandshakeConfigured, ltbAuthorizationHeader, requestLtbApplicationPassword, verifyLtbCredentials } from "../utils/ltb.util";
+import { fetchToolboxDeckById, assertLtbHandshakeConfigured, ltbAuthorizationHeader, requestLtbApplicationPassword, verifyLtbCredentials } from "../utils/ltb.util";
 import {
   clearLtbLink,
   getLtbUser,
   markLtbCredentialsInvalid,
   saveConnectedLtbPassword,
+  reserveLtbRequest,
   savePendingLtbLogin,
 } from "../utils/ltbUser.util";
-import { devLtbSessionEnabled, LtbDevSession, readLtbDevSession, writeLtbDevSession } from "../utils/ltbDevSession.util";
+import { reserveDevLtbRequest, isLocalToolboxRequest, LtbDevSession, readLtbDevSession, writeLtbDevSession } from "../utils/ltbDevSession.util";
 import { LtbAppPassword } from "../../shared/interfaces/LtbUser";
 
 function axiosStatus(err: unknown): number | undefined {
@@ -51,14 +51,17 @@ export const ltbRoutes = (app: ExpressApp) => {
     }
 
     try {
-      const saved = await savePendingLtbLogin(req.user!.id, login);
-      if (saved.throttled) {
+      const requestedAt = await reserveLtbRequest(req.user!.id);
+      if (!requestedAt) {
         return res.status(429).json({
           error: "rate_limited",
           message: "Wait a minute before requesting another application password.",
         });
       }
       await requestLtbApplicationPassword(login);
+      if (!await savePendingLtbLogin(req.user!.id, login, requestedAt)) {
+        return res.status(409).json({ message: "Connection changed. Reopen the import dialog." });
+      }
       return res.json({
         status: "accepted",
         ltbLogin: login,
@@ -115,7 +118,9 @@ export const ltbRoutes = (app: ExpressApp) => {
     }
 
     try {
-      await saveConnectedLtbPassword(req.user!.id, encryptSecret(applicationPassword));
+      if (!await saveConnectedLtbPassword(user, encryptSecret(applicationPassword))) {
+        return res.status(409).json({ message: "Connection changed. Reopen the import dialog." });
+      }
     } catch {
       console.error("Failed to store LTB application password");
       return res.status(500).json({
@@ -133,7 +138,7 @@ export const ltbRoutes = (app: ExpressApp) => {
   });
 
   app.get("/api/ltb/dev/status", (req: AuthenticatedRequest, res: Response) => {
-    if (refuseProductionDevRoute(res)) return;
+    if (refuseNonLocalDevRoute(req, res)) return;
     const session = readLtbDevSession(req);
     return res.json({
       status: session?.ltbStatus ?? "none",
@@ -142,7 +147,7 @@ export const ltbRoutes = (app: ExpressApp) => {
   });
 
   app.post("/api/ltb/dev/connect", async (req: AuthenticatedRequest, res: Response) => {
-    if (refuseProductionDevRoute(res)) return;
+    if (refuseNonLocalDevRoute(req, res)) return;
     const login = typeof req.body?.login === "string" ? req.body.login.trim() : "";
     if (!login) {
       return res.status(400).json({
@@ -162,14 +167,11 @@ export const ltbRoutes = (app: ExpressApp) => {
     }
 
     const existing = readLtbDevSession(req);
-    if (existing?.ltbPasswordRequestedAt) {
-      const elapsed = Date.now() - new Date(existing.ltbPasswordRequestedAt).getTime();
-      if (elapsed < 60_000) {
-        return res.status(429).json({
-          error: "rate_limited",
-          message: "Wait a minute before requesting another application password.",
-        });
-      }
+    if (!reserveDevLtbRequest(res.locals.ltbSessionId, existing?.ltbPasswordRequestedAt)) {
+      return res.status(429).json({
+        error: "rate_limited",
+        message: "Wait a minute before requesting another application password.",
+      });
     }
 
     const pending: LtbDevSession = {
@@ -178,10 +180,10 @@ export const ltbRoutes = (app: ExpressApp) => {
       ltbAppPassword: null,
       ltbPasswordRequestedAt: new Date().toISOString(),
     };
-    writeLtbDevSession(res, pending);
 
     try {
       await requestLtbApplicationPassword(login);
+      writeLtbDevSession(res, pending);
       return res.json({
         status: "accepted",
         ltbLogin: login,
@@ -203,7 +205,7 @@ export const ltbRoutes = (app: ExpressApp) => {
   });
 
   app.post("/api/ltb/dev/verify", async (req: AuthenticatedRequest, res: Response) => {
-    if (refuseProductionDevRoute(res)) return;
+    if (refuseNonLocalDevRoute(req, res)) return;
     const applicationPassword = typeof req.body?.applicationPassword === "string"
       ? stripAppPasswordSpaces(req.body.applicationPassword)
       : "";
@@ -258,23 +260,28 @@ export const ltbRoutes = (app: ExpressApp) => {
   });
 
   app.delete("/api/ltb/dev/disconnect", (req: AuthenticatedRequest, res: Response) => {
-    if (refuseProductionDevRoute(res)) return;
+    if (refuseNonLocalDevRoute(req, res)) return;
     writeLtbDevSession(res, null);
     return res.json({ status: "none", ltbLogin: null });
   });
 };
 
-function refuseProductionDevRoute(res: Response): boolean {
-  if (devLtbSessionEnabled()) return false;
+function refuseNonLocalDevRoute(req: AuthenticatedRequest, res: Response): boolean {
+  if (isLocalToolboxRequest(req)) return false;
   res.status(404).json({ error: "not_found" });
   return true;
 }
 
 export async function sendAuthenticatedToolboxDeck(req: AuthenticatedRequest, res: Response) {
   const rawDeckId = Array.isArray(req.params.deckId) ? req.params.deckId[0] : req.params.deckId;
-  const deckId = parseToolboxDeckId(rawDeckId || "");
-  if (!deckId) {
-    return res.status(400).json({
+  const deck = await loadOwnedToolboxDeck(req, res, rawDeckId);
+  if (deck) return res.json(deck);
+}
+
+export async function loadOwnedToolboxDeck(req: AuthenticatedRequest, res: Response, input: unknown): Promise<ToolboxDeckResponse | undefined> {
+  const deckId = typeof input === "string" ? parseToolboxDeckId(input) : null;
+  if (!deckId || deckId.length > 100) {
+    return void res.status(400).json({
       error: "invalid_deck_id",
       message: "Enter a deck ID or a Legions Toolbox deck URL.",
     });
@@ -288,41 +295,37 @@ export async function sendAuthenticatedToolboxDeck(req: AuthenticatedRequest, re
     authorization = ltbAuthorizationHeader(credentials.login, decryptSecret(credentials.appPassword));
   } catch {
     console.error("Failed to read stored LTB application password");
-    return res.status(500).json({
+    return void res.status(500).json({
       error: "ltb_unavailable",
       message: "The stored Toolbox password could not be read. Connect the account again.",
     });
   }
 
   try {
-    const deck: DeckResponse = await fetchToolboxDeckById({ deckId, authorization });
-    if (!deck?.id || !deck?.legion || !deck?.cards_in_deck) {
-      return res.status(404).send("Deck not found");
+    const deck = await fetchToolboxDeckById({ deckId, authorization });
+    if (!deck) {
+      return void res.status(404).send("Deck not found");
     }
-    return res.send(deck);
+    return deck;
   } catch (err: unknown) {
     const status = axiosStatus(err);
     if (status === 401) {
       await credentials.markInvalid();
-      return res.status(401).json({
+      return void res.status(401).json({
         error: "ltb_credentials_rejected",
         message: "Your Toolbox application password was rejected or revoked. Enter a new one to reconnect.",
       });
     }
     if (status === 403) {
-      return res.status(403).json({
+      return void res.status(403).json({
         error: "ltb_deck_not_owned",
         message: "That deck is not on the connected Legions Toolbox account.",
       });
     }
     if (status === 404) {
-      return res.status(404).send("Deck not found");
+      return void res.status(404).send("Deck not found");
     }
-    if (axios.isAxiosError(err)) {
-      const data = err.response?.data;
-      return res.status(status || 500).send(typeof data === "string" ? data : "Error fetching deck");
-    }
-    return res.status(500).send("Error fetching deck");
+    return void res.status(502).json({ error: "ltb_unavailable", message: "Could not fetch this deck from Toolbox. Try again." });
   }
 }
 
@@ -345,7 +348,7 @@ async function resolveDeckCredentials(req: AuthenticatedRequest, res: Response):
       appPassword: user.ltbAppPassword,
       markInvalid: async () => {
         try {
-          await markLtbCredentialsInvalid(req.user!.id);
+          await markLtbCredentialsInvalid(user);
         } catch {
           console.error("Failed to mark LTB credentials invalid");
         }
@@ -353,7 +356,7 @@ async function resolveDeckCredentials(req: AuthenticatedRequest, res: Response):
     };
   }
 
-  if (devLtbSessionEnabled()) {
+  if (isLocalToolboxRequest(req)) {
     const session = readLtbDevSession(req);
     if (session?.ltbStatus !== "connected" || !session.ltbLogin || !session.ltbAppPassword) {
       res.status(409).json({

@@ -14,9 +14,38 @@
 
 html,
 body {
-  width: 100vw;
-  height: 100vh;
-  overflow: hidden;
+  min-width: 0;
+  min-height: 100%;
+}
+
+html {
+  overflow-x: clip;
+}
+
+body {
+  /*
+   * Routes must be able to use normal document scrolling on phones. Bounded
+   * surfaces (the game board, for example) opt into overflow containment
+   * locally instead of making the entire application a scroll trap.
+   */
+  min-height: 100dvh;
+  overflow-x: clip;
+  overflow-y: auto;
+}
+
+:root {
+  --mobile-page-gutter: 0.75rem;
+  --page-gutter: 1rem;
+  --mobile-header-height: 3.5rem;
+  --touch-target-size: 2.75rem;
+  --safe-area-top: env(safe-area-inset-top, 0px);
+  --safe-area-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@media (min-width: 640px) {
+  :root {
+    --mobile-page-gutter: 1rem;
+  }
 }
 
 body {
@@ -32,6 +61,385 @@ body {
   box-sizing: border-box;
   /* padding: 0; */
   /* margin: 0; */
+}
+
+/* Prevent flex/grid children with long content from widening a phone page. */
+:where(.mobile-shrink) {
+  min-width: 0;
+}
+
+/* Keep touch text fields at the no-auto-zoom size, including narrow landscape
+ * phones whose width otherwise activates desktop typography utilities. */
+@media (any-pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]),
+  textarea {
+    font-size: 16px;
+  }
+}
+
+/* Short landscape pages need a document scroll, rather than squeezing desktop
+ * panels between the navigation and the bottom of a phone viewport. Opt in
+ * content pages explicitly so gameplay and the desktop builder keep their
+ * workspace layout. */
+@media (max-width: 1023px) {
+  .mobile-page-scroll {
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+  .mobile-page-flow {
+    height: auto;
+    min-height: 0;
+    flex-shrink: 0;
+    overflow: visible;
+  }
+}
+
+/* Reclaim the header's layout space as well as hiding it. The scroll listener
+ * captures nested page/panel scrolls, so bounded workspaces behave alike. */
+@media (max-width: 1023px), (max-width: 1100px) and (max-height: 600px) {
+  .arena-navigation-slot {
+    height: 64px;
+    transition: height 180ms ease;
+  }
+  .arena-navigation-slot .arena-navigation {
+    transition: transform 180ms ease;
+  }
+  .arena-shell[data-navigation-hidden="true"] .arena-navigation-slot {
+    height: 0;
+  }
+  .arena-shell[data-navigation-hidden="true"] .arena-navigation {
+    transform: translateY(-100%);
+  }
+}
+@media (min-width: 768px) and (max-width: 1023px), (min-width: 768px) and (max-width: 1100px) and (max-height: 600px) {
+  .arena-navigation-slot { height: 76px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .arena-navigation-slot,
+  .arena-navigation-slot .arena-navigation { transition: none; }
+}
+
+/* Galleries opt into flowing content at short heights even on wide desktops. */
+@media (max-height: 600px) {
+  .short-viewport-scroll {
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+  .short-viewport-flow {
+    height: auto;
+    min-height: 0;
+    flex-shrink: 0;
+    overflow: visible;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 600px) and (max-width: 1100px) {
+  .short-landscape-scroll {
+    overflow-x: hidden;
+    overflow-y: auto;
+  }
+  .short-landscape-flow {
+    height: auto;
+    min-height: 0;
+    flex-shrink: 0;
+    overflow: visible;
+  }
+  .home-layout {
+    height: auto;
+    min-height: 100%;
+    overflow: visible;
+  }
+  .home-hero h1 {
+    margin-block: 0;
+    font-size: clamp(27px, 4vw, 36px);
+  }
+  .home-hero > div > span {
+    font-size: 12px;
+  }
+  .short-landscape-card-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .short-landscape-spacer {
+    display: none;
+  }
+}
+
+/* Shared play appearance belongs outside layout breakpoints so the compact
+ * board, tablet board and desktop board use the same surfaces and feedback. */
+.game-workspace .game-play-area {
+  background: radial-gradient(ellipse at center, rgba(22, 56, 80, .28), transparent 75%), #070f18;
+}
+.game-workspace .game-play-area > .grid {
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(30, 41, 59, .48), rgba(15, 23, 42, .3));
+}
+.game-workspace .game-play-area > .grid:nth-of-type(3) {
+  background: linear-gradient(180deg, rgba(8, 47, 73, .34), rgba(8, 25, 40, .55));
+}
+.game-workspace .battlefield-grid {
+  --board-card-width: 75px;
+  --utility-track-width: calc(var(--board-card-width) + .5rem);
+  grid-template-columns: var(--utility-track-width) repeat(6, minmax(0, 1fr)) var(--utility-track-width);
+}
+.game-workspace .game-hand { background: #070f18; }
+.game-workspace [data-game-zone] { border-radius: 8px; }
+.game-workspace [data-game-zone]:not([data-zone-active]) {
+  border-color: rgba(186, 230, 253, .19);
+  background: rgba(2, 6, 23, .18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .025);
+}
+.game-workspace [data-game-zone]:not([data-zone-active]):hover {
+  border-color: rgba(125, 211, 252, .45);
+}
+/* Desktop layout retains its own spacing and card dimensions. */
+[data-wide-game] .game-play-area {
+  min-width: 0;
+  padding: 8px;
+}
+[data-wide-game] .game-play-area > .grid {
+  min-height: 0;
+  margin-block: 2px;
+}
+[data-wide-game] [data-game-mode="sandbox"] .game-play-area > .grid {
+  flex: 1;
+  height: auto;
+}
+[data-wide-game] [data-game-zone] > div:has(> .card-inner) {
+  position: relative;
+  width: 75px;
+  height: 100px;
+}
+
+/* Compact play is a complete battlefield overview. Reserve space for the hand
+ * and phase controls, then share the remaining height between both boards.
+ * Board cells stay at least 24px high; detailed actions use larger controls. */
+[data-compact-game] .game-play-area {
+  display: grid;
+  grid-template-rows: 24px minmax(0, 1fr) 48px minmax(0, 1fr) 76px;
+  overflow: hidden;
+}
+[data-compact-game] [data-game-mode="sandbox"] .game-play-area {
+  grid-template-rows: 24px minmax(0, 1fr) minmax(0, 1fr) 76px;
+}
+[data-compact-game] .game-play-area > div {
+  min-width: 0;
+  min-height: 0;
+}
+[data-compact-game] .game-play-area > .contents {
+  display: block;
+  height: 100%;
+}
+[data-compact-game] .game-play-area > .contents > div {
+  height: 100%;
+}
+[data-compact-game] .game-play-area > .grid {
+  height: auto;
+  grid-template-rows: repeat(3, minmax(0, 1fr));
+}
+[data-compact-game] [data-game-mode="sandbox"] .battlefield-grid {
+  --board-card-width: clamp(24px, calc((100dvh - 100px) / 8 - 1.5px), 75px);
+}
+[data-compact-game] [data-game-mode="regular"] .battlefield-grid {
+  --board-card-width: clamp(24px, calc((100dvh - 148px) / 8 - 1.5px), 75px);
+}
+[data-compact-game] [data-game-zone] {
+  min-height: 24px;
+  min-width: 0;
+  margin-inline: 1px;
+  transition: none;
+  transform: none;
+}
+[data-compact-game] [data-game-zone] .card-inner {
+  width: auto;
+  min-width: 24px;
+  height: calc(100% - 2px);
+  max-width: 100%;
+  aspect-ratio: 3 / 4;
+}
+[data-compact-game] [data-opponent-hand] {
+  width: 16px;
+  height: 22px;
+}
+[data-compact-game] [data-game-zone] > div:has(> .card-inner) {
+  height: 100%;
+  aspect-ratio: 3 / 4;
+}
+[data-compact-game] [data-mobile-overflow-exempt="hand-tray"] .card-inner {
+  width: 54px;
+  height: 72px;
+}
+[data-compact-game] .card-inner {
+  box-sizing: border-box !important;
+}
+[data-compact-game] .card-inner > span {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+  line-height: 1.2;
+}
+[data-compact-game] .card-inner:hover {
+  transform: none;
+}
+/* At short landscape heights, share the bottom row between hand and status
+ * rather than letting six minimum-height board rows overlap either surface. */
+@media (orientation: landscape) and (max-height: 300px) {
+  [data-compact-game] .game-play-area,
+  [data-compact-game] [data-game-mode="sandbox"] .game-play-area {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: 24px minmax(72px, 1fr) minmax(72px, 1fr) 48px;
+  }
+  [data-compact-game] .game-play-area > div {
+    grid-column: 1 / -1;
+  }
+  [data-compact-game] .game-play-area > .grid:nth-of-type(2) { grid-row: 2; }
+  [data-compact-game] .game-play-area > .grid:nth-of-type(3) { grid-row: 3; }
+  [data-compact-game] .game-play-area > section[aria-label="Regular match status"] {
+    grid-column: 2;
+    grid-row: 4;
+    padding-inline: 4px;
+  }
+  [data-compact-game] .game-play-area > section[aria-label="Regular match status"] > div {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px;
+    padding-inline: 0;
+  }
+  [data-compact-game] .game-play-area > section[aria-label="Regular match status"] > div > div:nth-child(2) { display: none; }
+  /* Use two text lines even when the wide-screen phase column is hidden. */
+  [data-compact-game] .game-play-area > section[aria-label="Regular match status"] > div > div:first-child > div:first-child { display: none; }
+  [data-compact-game] .game-play-area > section[aria-label="Regular match status"] > div > div:first-child > div[title] { display: block; }
+  [data-compact-game] .game-play-area > div:last-child {
+    grid-row: 4;
+    grid-column: 1;
+  }
+  [data-compact-game] [data-game-mode="sandbox"] .game-play-area > div:last-child { grid-column: 1 / -1; }
+  [data-compact-game] .game-play-area > div:last-child > div > div:last-child { display: none; }
+  [data-compact-game] [data-mobile-overflow-exempt="hand-tray"] .card-inner {
+    width: 44px;
+    height: 44px;
+  }
+}
+[data-compact-game] .game-play-area > aside {
+  position: fixed;
+  top: max(8px, env(safe-area-inset-top));
+  right: max(8px, env(safe-area-inset-right));
+}
+[data-compact-game] aside button,
+[data-compact-game] [role="menuitem"],
+[data-compact-game] [role="dialog"] button {
+  min-height: 44px;
+  min-width: 44px;
+}
+.game-card-submenu .ant-menu-sub {
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+}
+.game-card-submenu .ant-menu-item,
+.game-card-submenu .ant-menu-submenu-title {
+  height: auto;
+  min-height: 44px;
+  padding-block: 10px;
+  line-height: 1.4;
+  white-space: normal;
+}
+.game-card-menu .ant-menu,
+.game-card-submenu .ant-menu {
+  min-width: 210px;
+  border: 1px solid rgba(186, 230, 253, .18);
+  background: linear-gradient(145deg, rgba(15, 31, 48, .99), rgba(3, 10, 18, .99));
+}
+.game-card-menu .ant-menu-item,
+.game-card-menu .ant-menu-submenu-title {
+  min-height: 44px;
+  height: auto;
+  line-height: 1.35;
+  white-space: normal;
+}
+@media (min-width: 1101px) {
+  .game-card-menu .ant-menu-item,
+  .game-card-menu .ant-menu-submenu-title,
+  .game-card-submenu .ant-menu .ant-menu-item,
+  .game-card-submenu .ant-menu .ant-menu-submenu-title {
+    display: flex;
+    align-items: center;
+    line-height: 1.4;
+  }
+}
+.game-card-menu .ant-menu-item:focus-visible,
+.game-card-menu .ant-menu-submenu-title:focus-visible,
+.game-card-submenu .ant-menu-item:focus-visible,
+.game-card-submenu .ant-menu-submenu-title:focus-visible {
+  outline: 2px solid rgb(125 211 252);
+  outline-offset: -2px;
+}
+.game-card-dialog .ant-menu-item.game-card-menu__primary {
+  border: 1px solid rgba(253, 224, 71, .42);
+  background: rgba(253, 224, 71, .12);
+  color: rgb(254 249 195);
+  font-weight: 700;
+}
+.game-card-dialog .ant-menu-item.game-card-menu__primary:hover,
+.game-card-dialog .ant-menu-item.game-card-menu__primary.ant-menu-item-selected {
+  background: rgba(253, 224, 71, .2);
+  color: white;
+}
+@media (max-width: 1100px) {
+  .game-card-dialog .ant-menu-item,
+  .game-card-dialog .ant-menu-submenu-title {
+    min-height: 44px;
+    height: auto;
+    padding-block: 10px;
+    line-height: 1.4;
+    white-space: normal;
+  }
+  .game-card-dialog .ant-menu-title-content {
+    overflow: visible;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    text-overflow: clip;
+  }
+  .ant-popover .ant-menu-item, .ant-popover .ant-menu-submenu-title {
+    min-height: 44px;
+    height: auto;
+    line-height: 44px;
+  }
+  .ant-popover { max-width: calc(100vw - 16px); }
+  .game-card-menu.ant-popover {
+    position: fixed !important;
+    top: max(12px, env(safe-area-inset-top)) !important;
+    right: max(12px, env(safe-area-inset-right)) !important;
+    left: auto !important;
+    bottom: auto !important;
+    transform: none !important;
+  }
+  .game-card-menu .ant-popover-arrow { display: none; }
+  .game-card-menu-content {
+    max-height: calc(100dvh - max(12px, env(safe-area-inset-top)) - max(12px, env(safe-area-inset-bottom)));
+  }
+}
+
+/* A shared pressed state for controls that opt into the mobile touch contract. */
+.touch-feedback {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.touch-feedback:not(:disabled):active {
+  transform: scale(0.98);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .game-workspace *,
+  .game-card-menu *,
+  .game-card-submenu * {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: .01ms !important;
+  }
 }
 
 a {
@@ -108,28 +516,41 @@ a {
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+  --color-surface-subtle: var(--surface-subtle);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
 }
 
 :root {
   --radius: 0.625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.129 0.042 264.695);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.129 0.042 264.695);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.129 0.042 264.695);
-  --primary: oklch(0.208 0.042 265.755);
-  --primary-foreground: oklch(0.984 0.003 247.858);
-  --secondary: oklch(0.968 0.007 247.896);
-  --secondary-foreground: oklch(0.208 0.042 265.755);
-  --muted: oklch(0.968 0.007 247.896);
-  --muted-foreground: oklch(0.554 0.046 257.417);
-  --accent: oklch(0.968 0.007 247.896);
-  --accent-foreground: oklch(0.208 0.042 265.755);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.929 0.013 255.508);
-  --input: oklch(0.929 0.013 255.508);
-  --ring: oklch(0.704 0.04 256.788);
+  /* The application is intentionally dark. These are the canonical values
+     consumed by local UI primitives; screens should not need light-mode overrides. */
+  --background: oklch(0.16 0.035 264);
+  --foreground: oklch(0.97 0.006 250);
+  --card: oklch(0.21 0.038 264 / 88%);
+  --card-foreground: oklch(0.97 0.006 250);
+  --popover: oklch(0.19 0.035 264);
+  --popover-foreground: oklch(0.97 0.006 250);
+  --primary: oklch(0.77 0.14 220);
+  --primary-foreground: oklch(0.18 0.035 264);
+  --secondary: oklch(0.28 0.04 264);
+  --secondary-foreground: oklch(0.97 0.006 250);
+  --muted: oklch(0.25 0.035 264);
+  --muted-foreground: oklch(0.72 0.025 255);
+  --accent: oklch(47.718% 0.09144 246.002);
+  --accent-foreground: oklch(0.98 0.004 250);
+  --destructive: oklch(0.66 0.2 25);
+  --destructive-foreground: oklch(0.98 0.004 250);
+  --border: oklch(0.93 0.01 255 / 16%);
+  --input: oklch(0.93 0.01 255 / 18%);
+  --ring: oklch(0.77 0.14 220);
+  --surface: oklch(0.21 0.038 264 / 88%);
+  --surface-raised: oklch(0.26 0.04 264 / 92%);
+  --surface-subtle: oklch(0.98 0.004 250 / 6%);
+  --success: oklch(0.72 0.16 155);
+  --warning: oklch(0.8 0.15 80);
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
   --chart-3: oklch(0.398 0.07 227.392);
@@ -146,24 +567,25 @@ a {
 }
 
 .dark {
-  --background: oklch(0.129 0.042 264.695);
-  --foreground: oklch(0.984 0.003 247.858);
-  --card: oklch(0.208 0.042 265.755);
-  --card-foreground: oklch(0.984 0.003 247.858);
-  --popover: oklch(0.208 0.042 265.755);
-  --popover-foreground: oklch(0.984 0.003 247.858);
-  --primary: oklch(0.929 0.013 255.508);
-  --primary-foreground: oklch(0.208 0.042 265.755);
-  --secondary: oklch(0.279 0.041 260.031);
-  --secondary-foreground: oklch(0.984 0.003 247.858);
-  --muted: oklch(0.279 0.041 260.031);
-  --muted-foreground: oklch(0.704 0.04 256.788);
-  --accent: oklch(0.279 0.041 260.031);
-  --accent-foreground: oklch(0.984 0.003 247.858);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.551 0.027 264.364);
+  --background: oklch(0.16 0.035 264);
+  --foreground: oklch(0.97 0.006 250);
+  --card: oklch(0.21 0.038 264 / 88%);
+  --card-foreground: oklch(0.97 0.006 250);
+  --popover: oklch(0.19 0.035 264);
+  --popover-foreground: oklch(0.97 0.006 250);
+  --primary: oklch(0.77 0.14 220);
+  --primary-foreground: oklch(0.18 0.035 264);
+  --secondary: oklch(0.28 0.04 264);
+  --secondary-foreground: oklch(0.97 0.006 250);
+  --muted: oklch(0.25 0.035 264);
+  --muted-foreground: oklch(0.72 0.025 255);
+  --accent: oklch(0.31 0.055 245);
+  --accent-foreground: oklch(0.98 0.004 250);
+  --destructive: oklch(0.66 0.2 25);
+  --destructive-foreground: oklch(0.98 0.004 250);
+  --border: oklch(0.93 0.01 255 / 16%);
+  --input: oklch(0.93 0.01 255 / 18%);
+  --ring: oklch(0.77 0.14 220);
   --chart-1: oklch(0.488 0.243 264.376);
   --chart-2: oklch(0.696 0.17 162.48);
   --chart-3: oklch(0.769 0.188 70.08);
@@ -186,4 +608,29 @@ a {
   body {
     @apply bg-background text-foreground;
   }
+}
+
+.sidebar-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.45) rgba(15, 23, 42, 0.35);
+}
+
+.sidebar-scrollbar::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.sidebar-scrollbar::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.35);
+  border-radius: 9999px;
+}
+
+.sidebar-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.45);
+  border-radius: 9999px;
+  border: 1px solid rgba(15, 23, 42, 0.45);
+}
+
+.sidebar-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.65);
 }

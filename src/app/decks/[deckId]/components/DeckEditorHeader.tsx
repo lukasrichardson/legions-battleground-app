@@ -1,15 +1,22 @@
+import useIsMobile from "@/client/hooks/useIsMobile";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/client/ui/select";
-import { fetchDecks } from "@/client/utils/api.utils";
+import { Button } from "@/client/ui/button";
+import { InlineStatus } from "@/client/ui/inline-status";
+import { createPublishedDeck } from "@/client/utils/api.utils";
+import { getApiErrorMessage } from "@/client/utils/apiError";
+import { useDeckPickerOptions } from "@/client/hooks/useDeckPickerOptions";
 import { DeckResponse } from "@/shared/interfaces/DeckResponse";
-import axios from "axios";
+import { downloadDeckMarkdown } from "@/client/utils/deckMarkdown";
+import axios from "@/client/utils/http";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 interface DeckEditorHeaderProps {
   deck?: DeckResponse | null;
   isEditingName: boolean;
   editedName: string;
   saving: boolean;
+  saveStatus?: string;
   onStartEditingName: () => void;
   onCancelEditingName: () => void;
   onSaveDeckName: () => void;
@@ -23,6 +30,7 @@ export default function DeckEditorHeader({
   isEditingName,
   editedName,
   saving,
+  saveStatus,
   onStartEditingName,
   onCancelEditingName,
   onSaveDeckName,
@@ -30,138 +38,166 @@ export default function DeckEditorHeader({
   onNameKeyPress,
   deckListRefreshTrigger
 }: DeckEditorHeaderProps) {
-  const [decks, setDecks] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { options: decks, loading, error } = useDeckPickerOptions(true, deckListRefreshTrigger);
   const router = useRouter();
-
-  useEffect(() => {
-    const getDecks = async () => {
-      try {
-        setLoading(true);
-        setError(null);
-        fetchDecks((param) => {
-          setDecks((param as unknown[]) || []);
-          setLoading(false);
-        });
-      } catch (err) {
-        setError('Failed to load decks');
-        setLoading(false);
-        console.error('Error fetching decks:', err);
-      }
-    };
-    getDecks();
-  }, [deckListRefreshTrigger]);
+  const [actionPending, setActionPending] = useState<"copy" | "publish" | null>(null);
+  const [actionError, setActionError] = useState("");
+  const actionButtonClass = "h-9 border-white/20 bg-white/5 text-white hover:bg-white/10 hover:text-white";
 
   const handleDeckChange = (selectedId: string) => {
+    setActionError("");
     if (selectedId && selectedId !== (deck?._id || deck?.id)) {
       router.push(`/decks/${selectedId}`);
     }
   };
 
+  const handleStartEditing = () => {
+    setActionError("");
+    onStartEditingName();
+  };
+
+  const handleSaveName = () => {
+    setActionError("");
+    onSaveDeckName();
+  };
+
   const handleDeleteDeckClick = () => {
-    axios.delete(`/api/decks/${deck?._id || deck?.id}`).then(() => {
-      router.push(`/decks`);
+    setActionError("");
+    const deckId = deck?._id || deck?.id;
+    if (!deckId) return;
+    if (!window.confirm(`Delete ${deck?.name ?? "this deck"}? This cannot be undone.`)) return;
+    axios.delete(`/api/decks/${deckId}`).then(() => {
+      router.push("/decks");
     }).catch((err) => {
       console.error("Error deleting deck:", err);
+      setActionError(getApiErrorMessage(err, "Could not delete this deck. Please try again."));
     });
-  }
+  };
 
-  const handleCreateDuplicateClick = () => {
-    axios.post(`/api/decks/${deck?._id}/duplicate`).then((response) => {
+  const handleCreateDuplicateClick = async () => {
+    if (!deck?._id) return;
+    setActionError("");
+    setActionPending("copy");
+    try {
+      const response = await axios.post(`/api/decks/${deck._id}/duplicate`);
       const newDeckId = response.data.deck._id || response.data.deck.id;
       router.push(`/decks/${newDeckId}`);
-    }).catch((err) => {
+    } catch (err) {
       console.error("Error duplicating deck:", err);
-    });
-  }
+      setActionError(getApiErrorMessage(err, "Could not copy this deck. Please try again."));
+    } finally {
+      setActionPending(null);
+    }
+  };
 
+  const handlePublishDeckClick = async () => {
+    if (!deck?._id) return;
+    setActionError("");
+    setActionPending("publish");
+    try {
+      const publishedDeck = await createPublishedDeck(deck._id.toString());
+      router.push(`/browse/${publishedDeck._id}`);
+    } catch (err) {
+      console.error("Error publishing deck:", err);
+      setActionError(getApiErrorMessage(err, "Could not publish this deck. Please try again."));
+    } finally {
+      setActionPending(null);
+    }
+  };
+
+  const handleExportMarkdownClick = () => {
+    if (!deck) return;
+    setActionError("");
+    try {
+      downloadDeckMarkdown(deck);
+    } catch (error) {
+      console.error("Error exporting deck:", error);
+      setActionError("Could not download this deck. Please try again.");
+    }
+  };
+  const isCompact = useIsMobile(1024);
+  const actionsDisabled = !deck || saving || actionPending !== null;
   return (
-    <div className="space-y-1">
-      <div className="text-center">
-        <h1 className="text-xl md:text-2xl lg:text-3xl font-bold text-white">
-          Deck Editor
-        </h1>
-        <span className="text-sm text-gray-400">Left Click to add cards, Right Click to remove cards</span>
-        <div className="flex items-center justify-center gap-1 flex-wrap">
-          <span className="text-white/70 text-xs">{deck?.legion?.toLocaleUpperCase() || ""}</span>
-          <Select value={deck?._id?.toString()} onValueChange={handleDeckChange} disabled={loading}>
-            <SelectTrigger className="h-6 max-w-fit text-sm bg-white/10 border-white/20 text-white">
-              <SelectValue placeholder={loading ? "Loading..." : "Select deck"} />
+    <div className="sticky top-0 z-20 space-y-1 bg-slate-950/95 py-1 backdrop-blur">
+      <div className="text-center flex flex-wrap">
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          <Select value={deck?._id?.toString() ?? ""} onValueChange={handleDeckChange} disabled={loading || Boolean(error) || saving || actionPending !== null}>
+            <SelectTrigger aria-label="Select deck" className="h-10 min-w-52 border-white/20 bg-white/10 text-sm text-white focus-visible:ring-2 focus-visible:ring-blue-400">
+              <SelectValue placeholder={loading ? "Loading decks…" : error ? "Decks unavailable" : "Select deck"} />
             </SelectTrigger>
-            <SelectContent>
+            <SelectContent className="border-white/20 bg-slate-800 text-white">
               <SelectGroup>
-                {error ? (
-                  <div className="px-2 py-1 text-xs text-red-400">{error}</div>
-                ) : (
-                  decks.map((deckOption) => (
-                    <SelectItem key={deckOption._id} value={deckOption._id.toString()}>
-                      {deckOption.name} ({deckOption.legion})
-                    </SelectItem>
-                  ))
-                )}
+                {decks.map((deckOption) => (
+                  <SelectItem key={deckOption._id} value={deckOption._id.toString()} className="text-white hover:bg-white/10 focus:bg-white/10">
+                    {deckOption.name} ({deckOption.legion})
+                  </SelectItem>
+                ))}
               </SelectGroup>
             </SelectContent>
           </Select>
-            {isEditingName ? (
-              <div className="inline-flex items-center gap-2 flex-wrap justify-center">
+
+        </div>
+        {isEditingName ? (
+              <div className="inline-flex flex-wrap items-center justify-center gap-2">
                 <input
                   type="text"
+                  aria-label="Deck name"
+                  autoComplete="off"
                   value={editedName}
                   onChange={(e) => onNameChange(e.target.value)}
                   onKeyDown={onNameKeyPress}
-                  className="bg-white/10 border border-white/30 rounded px-2 py-1 text-white placeholder-white/50 focus:outline-none focus:ring-1 focus:ring-blue-500 text-sm"
+                  className="min-h-11 min-w-0 max-w-full rounded border border-white/30 bg-white/10 px-2 text-sm text-white placeholder-white/50 focus:outline-none focus:ring-2 focus:ring-blue-400"
                   placeholder="Deck name"
                   autoFocus
-                  disabled={saving}
+                  disabled={actionsDisabled}
                 />
-                <button
-                  onClick={onSaveDeckName}
-                  disabled={saving}
-                  className="bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white px-2 py-1 rounded text-sm cursor-pointer"
+                <Button
+                  type="button"
+                  onClick={handleSaveName}
+                  disabled={actionsDisabled}
+                  className="h-9 bg-green-600 text-white hover:bg-green-700"
                 >
                   Save
-                </button>
-                <button
+                </Button>
+                <Button
+                  type="button"
                   onClick={onCancelEditingName}
-                  disabled={saving}
-                  className="bg-gray-600 hover:bg-gray-700 disabled:opacity-50 text-white px-2 py-1 rounded text-sm cursor-pointer"
+                  disabled={actionsDisabled}
+                  variant="outline"
+                  className={actionButtonClass}
                 >
                   Cancel
-                </button>
+                </Button>
                 {saving && <span className="text-white/70 text-xs">Saving...</span>}
               </div>
             ) : (
-              <button
-                onClick={onStartEditingName}
-                className="group text-white/90 hover:text-white transition-colors cursor-pointer border-white border-1 rounded p-0.5 text-sm"
-                disabled={saving}
+              <Button
+                type="button"
+                onClick={handleStartEditing}
+                variant="outline"
+                className={actionButtonClass}
+                disabled={actionsDisabled}
               >
-                <span className="opacity-75 group-hover:opacity-100 transition-opacity">
-                  ✏️Rename
-                </span>
-              </button>
+                Rename
+              </Button>
             )}
-            <button
-                onClick={handleCreateDuplicateClick}
-                className="group text-white/90 hover:text-white transition-colors cursor-pointer border-white border-1 rounded p-0.5 text-sm"
-                disabled={saving}
-              >
-                <span className="opacity-75 group-hover:opacity-100 transition-opacity">
-                  Copy
-                </span>
-            </button>
-            <button
-                onClick={handleDeleteDeckClick}
-                className="group text-red-800 hover:text-red-700 transition-colors cursor-pointer border-red-900 hover:border-red-700 border-1 rounded p-0.5 text-sm"
-                disabled={saving}
-              >
-                <span className="opacity-85 group-hover:opacity-100 transition-opacity">
-                  Delete
-                </span>
-            </button>
-        </div>
+            <Button type="button" variant="outline" onClick={handleCreateDuplicateClick} className={actionButtonClass} disabled={actionsDisabled}>
+              {actionPending === "copy" ? "Copying…" : "Copy"}
+            </Button>
+            <Button type="button" variant="outline" onClick={handleExportMarkdownClick} className={actionButtonClass} disabled={actionsDisabled || !deck}>
+              Export
+            </Button>
+            <Button type="button" variant="destructive" onClick={handleDeleteDeckClick} className="h-9" disabled={actionsDisabled}>
+              Delete
+            </Button>
+            <Button type="button" variant="outline" onClick={handlePublishDeckClick} className="h-9 border-green-500/50 bg-green-500/10 text-green-300 hover:bg-green-500/20 hover:text-green-200" disabled={actionsDisabled}>
+              {actionPending === "publish" ? "Publishing…" : "Publish"}
+            </Button>
+        {!isCompact && (<span className="text-sm text-gray-400">Click or Drag to add / remove cards from deck</span>)}
       </div>
+      {saveStatus && <p aria-live="polite" className={`px-1 text-center text-xs ${saveStatus === "Save failed" ? "text-rose-200" : "text-white/60"}`}>{saveStatus}</p>}
+      {error && <InlineStatus variant="error">{error}</InlineStatus>}
+      {actionError && <InlineStatus variant="error">{actionError}</InlineStatus>}
     </div>
   )
 }

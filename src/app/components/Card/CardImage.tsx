@@ -1,56 +1,77 @@
 import Image, { StaticImageData } from "next/image";
-import { useState } from "react";
+import { useState, useCallback, useRef } from "react";
 import { serviceWorkerMonitor } from "@/client/utils/serviceWorkerMonitor";
+import backOfCard from "PUBLIC/back_of_card.jpg";
 
 interface CardImageProps {
   src: string | StaticImageData;
   alt: string;
   className?: string;
+  loading?: "eager" | "lazy";
+  priority?: boolean;
 }
 
-export default function CardImage({ 
-  src, 
-  alt, 
-  className
+export default function CardImage({
+  src,
+  alt,
+  className,
+  loading = "eager",
+  priority = true,
 }: CardImageProps) {
   const [imageLoaded, setImageLoaded] = useState(false);
-  const [loadStartTime] = useState(Date.now());
+  const loadStartTime = useRef(Date.now());
+  const hasTracked = useRef(false);
+  const imageSrc = typeof src === "string" && src.trim() ? src : backOfCard;
 
-  const handleLoad = () => {
-    setImageLoaded(true);
-    // Detect actual cache status using Performance API
-    if (typeof src === 'string') {
-      setTimeout(() => {
-        const fromCache = serviceWorkerMonitor.detectCacheHit(src);
-        serviceWorkerMonitor.trackImageLoad(src, loadStartTime, fromCache);
-      }, 10); // Small delay to ensure Performance API entry is available
+  const handleLoad = useCallback(() => {
+    if (!imageLoaded) {
+      setImageLoaded(true);
     }
-  };
-
-  const handleError = () => {
-    setImageLoaded(true);
-    if (typeof src === 'string') {
+    // Only track once per component instance
+    if (!hasTracked.current && typeof imageSrc === 'string') {
+      hasTracked.current = true;
       setTimeout(() => {
-        const fromCache = serviceWorkerMonitor.detectCacheHit(src);
-        serviceWorkerMonitor.trackImageLoad(src, loadStartTime, fromCache);
+        const fromCache = serviceWorkerMonitor.detectCacheHit(imageSrc);
+        serviceWorkerMonitor.trackImageLoad(imageSrc, loadStartTime.current, fromCache);
       }, 10);
     }
-  };
+  }, [imageLoaded, imageSrc]);
+
+  const handleError = useCallback(() => {
+    if (!imageLoaded) {
+      setImageLoaded(true);
+    }
+    if (!hasTracked.current && typeof imageSrc === 'string') {
+      hasTracked.current = true;
+      setTimeout(() => {
+        const fromCache = serviceWorkerMonitor.detectCacheHit(imageSrc);
+        serviceWorkerMonitor.trackImageLoad(imageSrc, loadStartTime.current, fromCache);
+      }, 10);
+    }
+  }, [imageLoaded, imageSrc]);
 
   return (
     <>
       <Image
         className={className}
-        style={{ width: '100%', height: '100%', opacity: imageLoaded ? 1 : 0.5 }}
+        style={{ 
+          width: '100%', 
+          height: '100%'
+        }}
         fill
-        src={src}
+        src={imageSrc}
         alt={alt}
         unoptimized
         onLoad={handleLoad}
         onError={handleError}
-        loading="eager"
+        loading={loading}
+        priority={priority}
       />
-      {!imageLoaded && <div className="card-image-loading w-full h-full rounded" />}
+      {!imageLoaded && (
+        <div 
+          className="card-image-loading w-full h-full rounded absolute inset-0 bg-gray-200 animate-pulse" 
+        />
+      )}
     </>
   );
 }

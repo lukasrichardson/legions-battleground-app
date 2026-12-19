@@ -1,33 +1,64 @@
-import { CustomSocket, GameEventPayload, IOServer, JoinGamePayload, RoomEventPayload } from "../interfaces/SocketTypes";
+import { CustomSocket, GameEventPayload, IOServer, RoomEventPayload } from "../interfaces/SocketTypes";
 import { games, users } from "../game/game";
 import { setDeck } from "./game.util";
 import { GAME_EVENT } from "@/shared/enums/GameEvent";
-import { GameService } from "../services/GameService";
-import { RoomService } from "../services/RoomService";
-import { EventHandler } from "../services/EventHandler";
+import { GameService } from "../services/game/GameService";
+import { RoomService } from "../services/game/RoomService";
+import { EventHandler } from "../services/game/EventHandler";
 import { ROOM_EVENT } from "@/shared/enums/RoomEvent";
-import ValidatorService from "../services/ValidatorService";
+import ValidatorService from "../services/game/ValidatorService";
+import { GameHistoryService } from "../services/game/GameHistoryService";
+import { ROOM_ADMISSION_COOKIE, resolveAdmissionGrant } from "../network/roomAdmissionTicket";
+
+const readCookie = (cookieHeader: string | undefined, name: string): string | undefined => {
+  if (!cookieHeader) return undefined;
+  return cookieHeader.split(";").map((part) => part.trim()).find((part) => part.startsWith(`${name}=`))?.slice(name.length + 1);
+};
+
+const getAdmissionGrant = (socket: CustomSocket) => {
+  const handshakeToken = socket.handshake.auth?.admissionToken;
+  const token = typeof handshakeToken === "string"
+    ? handshakeToken
+    : readCookie(socket.handshake.headers.cookie, ROOM_ADMISSION_COOKIE);
+  return resolveAdmissionGrant(token);
+};
 
 // Create service instances
 const gameService = new GameService();
 const roomService = new RoomService();
 const eventHandler = new EventHandler();
 const validatorService = new ValidatorService();
+const gameHistoryService = new GameHistoryService();
 
 export const handleSocketJoinGame = async (
   io: IOServer,
-  socket: CustomSocket,
-  data: JoinGamePayload
+  socket: CustomSocket
 ) => {
   try {
-    // Validate input
-    const validation = validatorService.validateJoinGame(data);
-    if (!validation.valid) {
-      socket.emit('error', { message: validation.error });
+    const grant = getAdmissionGrant(socket);
+    if (!grant) {
+      socket.emit('error', { message: 'Join authorization expired. Return to the lobby and join again.' });
       return;
     }
 
-    const { roomName, playerName, deckId, p2DeckId } = data;
+    const { roomId: roomName, playerName, deckId, p2DeckId } = grant;
+    const existingRoom = roomService.getRoom(roomName);
+    if (!existingRoom) {
+      socket.emit('error', { message: 'Failed to join room' });
+      return;
+    }
+
+    if (!existingRoom.sandboxMode) {
+      roomService.joinOrResumeRegularRoom(roomName, grant, socket.id);
+      gameService.createRegularLobbyGame(roomName);
+      socket.room = roomName;
+      socket.userId = grant.userId;
+      socket.join(roomName);
+      io.emit("rooms", roomService.getPublicRooms());
+      io.to(roomName).emit("roomEvent", roomService.toRoomStateForMembers(roomService.getRoom(roomName)!));
+      io.to(roomName).emit("gameEvent", { type: GAME_EVENT.startGame, data: games[roomName] });
+      return;
+    }
 
     // Join or create room
     const player = { id: socket.id, name: playerName };
@@ -40,6 +71,7 @@ export const handleSocketJoinGame = async (
 
     // Set up socket
     socket.room = roomName;
+    socket.userId = grant.userId;
     socket.join(roomName);
 
     // Start or get game
@@ -51,8 +83,8 @@ export const handleSocketJoinGame = async (
     }
 
     // Emit updates
-    io.emit("rooms", roomService.getRooms());
-    io.to(roomName).emit("roomEvent", joinResult.room);
+    io.emit("rooms", roomService.getPublicRooms());
+    io.to(roomName).emit("roomEvent", roomService.toRoomStateForMembers(joinResult.room));
     io.to(roomName).emit("gameEvent", { 
       type: GAME_EVENT.startGame, 
       data: games[roomName] 
@@ -99,7 +131,9 @@ export const handleSocketGameEvent = async (
       payload.type as GAME_EVENT,
       payload.data,
       player,
-      io
+      io,
+      false,
+      socket.userId
     );
 
   } catch (error) {
@@ -165,7 +199,17 @@ export const handleSocketDisconnect = async (
     if (socket.room) {
       const room = roomService.getRoom(socket.room);
       
-      if (room && room.players[socket.id]) {
+      if (room && !room.sandboxMode) {
+        roomService.markRegularSeatDisconnected(socket.room, socket.id);
+        if (!roomService.hasConnectedRegularOpponent(socket.room)) {
+          roomService.removeRoom(socket.room);
+          delete games[socket.room];
+        } else {
+          io.to(socket.room).emit("roomEvent", roomService.toRoomStateForMembers(room));
+          io.to(socket.room).emit("gameEvent", { type: GAME_EVENT.startGame, data: games[socket.room] });
+        }
+        io.emit("rooms", roomService.getPublicRooms());
+      } else if (room && room.players[socket.id]) {
         // Trigger player left event
         gameService.playerLeft(socket.room, room.players[socket.id]);
         
@@ -178,11 +222,13 @@ export const handleSocketDisconnect = async (
         }
 
         // Emit updated rooms
-        io.emit("rooms", roomService.getRooms());
+        io.emit("rooms", roomService.getPublicRooms());
       }
     }
 
     console.log("User disconnected:", socket.id);
+    gameHistoryService.clearGameHistory(socket.room);
+
 
   } catch (error) {
     console.error('Disconnect cleanup failed:', error);
@@ -195,4 +241,22 @@ export const handleSocketDisconnect = async (
       }
     }
   }
+};
+
+export const handleSocketLeaveRegularRoom = async (io: IOServer, socket: CustomSocket) => {
+  if (!socket.room) return;
+  const roomId = socket.room;
+  const room = roomService.getRoom(roomId);
+  if (!room || room.sandboxMode) return;
+  roomService.markRegularSeatDisconnected(roomId, socket.id);
+  socket.leave(roomId);
+  socket.room = undefined;
+  if (!roomService.hasConnectedRegularOpponent(roomId)) {
+    roomService.removeRoom(roomId);
+    delete games[roomId];
+  } else {
+    io.to(roomId).emit("roomEvent", roomService.toRoomStateForMembers(room));
+    io.to(roomId).emit("gameEvent", { type: GAME_EVENT.startGame, data: games[roomId] });
+  }
+  io.emit("rooms", roomService.getPublicRooms());
 };

@@ -3,21 +3,27 @@ import { PayloadAction, createSlice } from "@reduxjs/toolkit";
 interface ModalsState {
   createRoomModalOpen: boolean;
   joinRoomModalOpen: string;
-  setDecksModalOpen: boolean;
   helpModalOpen: boolean;
+  toolsSettingsModalOpen: boolean;
   plunderModalOpen: boolean;
   previewDeckModalOpen: boolean;
   importDeckModalOpen: boolean;
+  concedeModalOpen: boolean;
+  leaveGameModalOpen: boolean;
+  leaveGameTarget: string;
 }
 
 const initialState: ModalsState = {
   createRoomModalOpen: false,
   joinRoomModalOpen: null,
-  setDecksModalOpen: false,
   helpModalOpen: false,
+  toolsSettingsModalOpen: false,
   plunderModalOpen: false,
   previewDeckModalOpen: false,
-  importDeckModalOpen: false
+  importDeckModalOpen: false,
+  concedeModalOpen: false,
+  leaveGameModalOpen: false,
+  leaveGameTarget: "/",
 }
 
 const modalsSlice = createSlice({
@@ -30,17 +36,17 @@ const modalsSlice = createSlice({
     setJoinRoomModalOpen: (state, action: PayloadAction<string|null>) => {
       state.joinRoomModalOpen = action.payload;
     },
-    closeSetDecksModal(state) {
-      state.setDecksModalOpen = false;
-    },
-    openSetDecksModal(state) {
-      state.setDecksModalOpen = true;
-    },
     openHelpModal(state) {
       state.helpModalOpen = true;
     },
     closeHelpModal(state) {
       state.helpModalOpen = false;
+    },
+    openToolsSettingsModal(state) {
+      state.toolsSettingsModalOpen = true;
+    },
+    closeToolsSettingsModal(state) {
+      state.toolsSettingsModalOpen = false;
     },
     openPlunderModal(state) {
       state.plunderModalOpen = true;
@@ -59,23 +65,31 @@ const modalsSlice = createSlice({
     },
     closeImportDeckModal(state) {
       state.importDeckModalOpen = false;
-    }
+    },
+    openConcedeModal(state) { state.concedeModalOpen = true; },
+    closeConcedeModal(state) { state.concedeModalOpen = false; },
+    openLeaveGameModal(state, action: PayloadAction<string | undefined>) { state.leaveGameModalOpen = true; state.leaveGameTarget = action.payload || "/"; },
+    closeLeaveGameModal(state) { state.leaveGameModalOpen = false; state.leaveGameTarget = "/"; }
   },
 });
 
 export const {
   setCreateRoomModalOpen,
   setJoinRoomModalOpen,
-  closeSetDecksModal,
-  openSetDecksModal,
   openHelpModal,
   closeHelpModal,
+  openToolsSettingsModal,
+  closeToolsSettingsModal,
   openPlunderModal,
   closePlunderModal,
   openPreviewDeckModal,
   closePreviewDeckModal,
   openImportDeckModal,
-  closeImportDeckModal
+  closeImportDeckModal,
+  openConcedeModal,
+  closeConcedeModal,
+  openLeaveGameModal,
+  closeLeaveGameModal
 } = modalsSlice.actions;
 
 export default modalsSlice.reducer;
