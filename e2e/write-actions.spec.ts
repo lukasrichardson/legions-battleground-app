@@ -40,28 +40,55 @@ test("username save, removal and sign-out work through their real buttons", asyn
 
 test("Toolbox import, editor copy, publication and editor deletion send valid CSRF tokens", async ({ page }) => {
   await signInAs(page, "e2e-player-one");
-  // Toolbox uses short numeric IDs; the editor supports these legacy URLs.
   const id = "934821";
-  const name = `CSRF import ${Date.now()}`;
+  const name = "Toolbox fixture " + id;
   let importedId: string | undefined;
   let publishedId: string | undefined;
-  // Only the public Toolbox preview is stubbed. Writes use real Express routes
-  // and the disposable test database, with existing seeded cards and no uploads.
-  await page.route("https://api.legionstoolbox.com/**", (route) => route.fulfill({ json: [{ data: {
-    name, legion: "E2E Legion",
-    cards_in_deck: [{ id: "fixture-warrior", code: "E2E-1", qty: 1, type: "Warrior", image: "/logo.svg", thumb: "/logo.svg" }],
-  } }] }));
+  const env = resolveE2eEnvironment(process.env);
+  const client = new MongoClient(env.MONGO_URL);
+  const db = client.db(env.MONGO_DB_NAME);
+  const users = db.collection("users");
   try {
+    await users.deleteOne({ oauthId: "e2e-player-one" });
     await page.goto("/decks");
     await page.getByRole("button", { name: /Import/i }).first().click();
-    await page.getByLabel("Toolbox Deck ID", { exact: true }).fill(id);
+    await page.getByLabel("Toolbox username or email").fill("owner@example.test");
+    await page.getByRole("button", { name: "Email application password" }).click();
+    await page.getByLabel("Application password", { exact: true }).fill("test password");
+    await page.getByRole("button", { name: "Connect account", exact: true }).click();
+    const input = page.getByLabel("Toolbox deck ID or URL", { exact: true });
+    await input.fill("https://legionstoolbox.com/decks?deck=" + id);
+    await page.getByRole("button", { name: "Generate Preview" }).click();
+    await expect(page.getByText("Name: " + name)).toBeVisible();
+    const submit = page.getByRole("button", { name: "Import Deck To Battleground", exact: true });
+    await input.fill("invalid");
+    await expect(submit).toHaveCount(0);
+    await page.getByRole("button", { name: "Generate Preview" }).click();
+    await expect(page.getByRole("dialog").getByRole("alert")).toContainText("Enter a deck ID");
+    await input.fill(id);
+    await expect(page.getByRole("dialog").getByRole("alert")).toHaveCount(0);
     await page.getByRole("button", { name: "Generate Preview", exact: true }).click();
     const imported = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/importDecks" && response.request().method() === "POST");
-    await page.getByRole("button", { name: "Import Deck To Battleground", exact: true }).click();
+    // Hold the real write until the pending UI has been checked.
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/api/importDecks", async route => {
+      await gate;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      await submit.click();
+      await expect(page.getByRole("button", { name: "Importing deck...", exact: true })).toBeDisabled();
+      await expect(input).toBeDisabled();
+    } finally { release(); }
     const importResponse = await imported;
-    expect(importResponse.status()).toBe(200);
-    importedId = (await importResponse.json())._id;
-    await expect(page).toHaveURL(new RegExp(`/decks/${id}$`), { timeout: 30_000 });
+    expect(importResponse.request().postDataJSON()).toEqual({ id });
+    expect(importResponse.status()).toBe(201);
+    const { deck: saved } = await importResponse.json();
+    expect(saved.name).toBe(name);
+    expect(saved).not.toHaveProperty("cards_in_deck");
+    importedId = saved._id;
+    await expect(page).toHaveURL(new RegExp(`/decks/${importedId}$`), { timeout: 30_000 });
     const copied = page.waitForResponse((response) => response.url().endsWith("/duplicate") && response.request().method() === "POST");
     await page.getByRole("button", { name: "Copy", exact: true }).click();
     const copyResponse = await copied;
@@ -84,14 +111,12 @@ test("Toolbox import, editor copy, publication and editor deletion send valid CS
     await expect(page).toHaveURL(/\/decks$/);
     expect((await page.request.get(`/api/decks/${copy._id}`)).status()).toBe(404);
   } finally {
-    if (importedId) await page.request.delete(`/api/decks/${importedId}`, { headers: await csrfHeaders(page) });
-    if (publishedId) {
-      const env = resolveE2eEnvironment(process.env);
-      const client = new MongoClient(env.MONGO_URL);
-      try {
-        await client.connect();
-        await client.db(env.MONGO_DB_NAME).collection("published_decks").deleteOne({ _id: new ObjectId(publishedId), userId: "e2e-player-one" });
-      } finally { await client.close(); }
+    try {
+      await users.deleteOne({ oauthId: "e2e-player-one" });
+      if (importedId) await page.request.delete(`/api/decks/${importedId}`, { headers: await csrfHeaders(page) });
+      if (publishedId) await db.collection("published_decks").deleteOne({ _id: new ObjectId(publishedId), userId: "e2e-player-one" });
+    } finally {
+      await client.close();
     }
   }
 });

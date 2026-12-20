@@ -1,3 +1,4 @@
+import { startToolboxFixture } from "./toolbox-fixture";
 import { MongoClient, ObjectId } from "mongodb";
 import { resolveE2eEnvironment } from "./environment.mjs";
 import { recordBenchmarkTiming } from "./timing";
@@ -69,6 +70,8 @@ export default async function globalSetup() {
   try {
     const db = client.db(environment.MONGO_DB_NAME);
     await db.dropDatabase();
+    // Dropping the E2E database removes the index created during server boot.
+    await db.collection("users").createIndex({ oauthId: 1 }, { unique: true, name: "users_oauthId_unique" });
 
     const cards = Array.from({ length: 8 }, (_, index) =>
       card(new ObjectId(), index + 1, imageBaseUrl),
@@ -146,4 +149,5 @@ export default async function globalSetup() {
     if (!response.ok) throw new Error(`Failed to warm ${path}: HTTP ${response.status}`);
   }
   recordBenchmarkTiming("routes_warmed");
+  return startToolboxFixture(environment.LTB_API_BASE, environment.LTB_HANDSHAKE_SECRET);
 }

@@ -319,19 +319,87 @@ test.describe("app-wide control QA", () => {
     }
   });
 
+  test("Toolbox password actions are reachable on narrow and short screens", async ({ page }) => {
+    await signInAs(page, "e2e-player-one");
+    const login = "owner@example.test";
+    await page.route("**/api/ltb/status", route => route.fulfill({ json: { status: "pending", ltbLogin: login } }));
+    await page.goto("/decks");
+    for (const size of [{ width: 320, height: 568 }, { width: 568, height: 320 }]) {
+      await page.setViewportSize(size);
+      await page.getByRole("button", { name: /Import/i }).first().click();
+      const resend = page.getByRole("button", { name: "Email a new password" });
+      const change = page.getByRole("button", { name: "Use a different account" });
+      for (const action of [resend, change]) {
+        await action.scrollIntoViewIfNeeded();
+        await expectInsideViewport(page, action);
+        expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      }
+      const response = Promise.withResolvers<void>();
+      await page.route("**/api/ltb/connect", async route => {
+        await response.promise;
+        await route.fulfill({ json: { message: "Email sent" } });
+      }, { times: 1 });
+      const request = page.waitForRequest("**/api/ltb/connect");
+      await resend.tap();
+      expect((await request).postDataJSON()).toEqual({ login });
+      const close = page.getByRole("button", { name: "Close deck import" });
+      try {
+        await expect(close).toBeDisabled();
+        await page.keyboard.press("Escape");
+        await expect(close).toBeVisible();
+      } finally {
+        response.resolve();
+      }
+      await expect(page.getByText("Email sent", { exact: true })).toBeVisible();
+      await change.tap();
+      await expect(page.getByLabel("Toolbox username or email")).toHaveValue(login);
+      await close.click();
+    }
+  });
+
+  test("Toolbox import keeps a retryable preview and drops missing or unowned decks", async ({ page }) => {
+    await signInAs(page, "e2e-player-one");
+    await page.route("**/api/ltb/status", route => route.fulfill({ json: { status: "connected" } }));
+    await page.route("**/api/toolboxDecks/4938", route => route.fulfill({
+      json: { id: "4938", name: "Preview fixture", legion: "E2E Legion", cards_in_deck: [] },
+    }));
+    await page.goto("/decks");
+    await page.getByRole("button", { name: /Import/i }).first().click();
+    const dialog = page.getByRole("dialog");
+    const id = dialog.getByLabel("Toolbox deck ID or URL");
+    const preview = dialog.getByRole("button", { name: "Generate Preview" });
+    const save = dialog.getByRole("button", { name: "Import Deck To Battleground" });
+    await id.fill("4938");
+    for (const { status, error, message, retry } of [
+      { status: 502, error: "ltb_unavailable", message: "Try again.", retry: true },
+      { status: 409, error: "Conflict", message: "Deck conflict.", retry: true },
+      { status: 403, error: "ltb_deck_not_owned", message: "Not your deck.", retry: false },
+      { status: 404, error: "Not found", message: "Deck not found", retry: false },
+    ]) {
+      await page.route("**/api/importDecks", route => route.fulfill({ status, json: { error, message } }), { times: 1 });
+      await preview.click();
+      await save.click();
+      await expect(dialog.getByRole("alert")).toContainText(message);
+      await expect(id).toBeEnabled();
+      if (retry) await expect(save).toBeEnabled();
+      else await expect(save).toHaveCount(0);
+    }
+  });
+
   test("import and username inputs validate, recover from errors, and stay reachable", async ({ page }) => {
     test.setTimeout(180_000);
     await signInAs(page, "e2e-player-one");
-    await page.route("https://api.legionstoolbox.com/**", (route) => route.fulfill({ status: 503, body: "QA simulated upstream outage" }));
+    await page.route("**/api/ltb/status", route => route.fulfill({ json: { status: "connected" } }));
+    await page.route("**/api/toolboxDecks/*", route => route.fulfill({ status: 502, json: { message: "Could not fetch this deck from Toolbox." } }));
     for (const size of sizes) {
       await page.setViewportSize(size);
       await page.goto("/decks");
       await page.getByRole("button", { name: /Import/i }).first().click();
-      const id = page.getByLabel("Toolbox Deck ID", { exact: true });
+      const id = page.getByLabel("Toolbox deck ID or URL", { exact: true });
       await id.fill("4938");
       await expectInsideViewport(page, id);
       await page.getByRole("button", { name: "Generate Preview", exact: true }).click();
-      await expect(page.getByRole("dialog").getByRole("alert")).toContainText("503");
+      await expect(page.getByRole("dialog").getByRole("alert")).toContainText("Could not fetch this deck");
       await expect(id).toBeEnabled();
       await page.getByRole("button", { name: "Close deck import", exact: true }).click();
       if (size.width < 768) {
