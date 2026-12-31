@@ -5,6 +5,7 @@ import { requireAuth, AuthenticatedRequest } from "../middleware/auth";
 import { ExpressApp } from "../interfaces/ExpressTypes";
 import { encryptSecret, stripAppPasswordSpaces } from "../utils/ltbCredentials.util";
 import { assertLtbHandshakeConfigured, requestLtbApplicationPassword, verifyLtbCredentials } from "../utils/ltb.util";
+import { logLtbFailure, type LtbMode, type LtbStage } from "../utils/ltbDiagnostics.util";
 import {
   clearLtbLink,
   getLtbUser,
@@ -26,6 +27,12 @@ function localOnly(req: AuthenticatedRequest, res: Response, next: NextFunction)
     return res.status(401).json({ error: "Local session required" });
   }
   next();
+}
+
+async function reserveAccountRequest(userId: string) {
+  const requestedAt = await reserveLtbRequest(userId);
+  if (!requestedAt) return null;
+  return (login: string) => savePendingLtbLogin(userId, login, requestedAt);
 }
 
 export const ltbRoutes = (app: ExpressApp) => {
@@ -57,7 +64,8 @@ export const ltbRoutes = (app: ExpressApp) => {
     });
   });
 
-  app.post("/api/ltb/connect", requireAuth, connectLimit, async (req: AuthenticatedRequest, res: Response) => {
+  const connect = (mode: LtbMode) => async (req: AuthenticatedRequest, res: Response) => {
+    const startedAt = performance.now();
     const login = typeof req.body?.login === "string" ? req.body.login.trim() : "";
     if (!login) {
       return res.status(400).json({
@@ -68,24 +76,27 @@ export const ltbRoutes = (app: ExpressApp) => {
 
     try {
       assertLtbHandshakeConfigured();
-    } catch {
-      console.error("LTB handshake is not configured");
+    } catch (err) {
+      logLtbFailure(mode, "configuration", startedAt, err);
       return res.status(500).json({
         error: "ltb_unavailable",
         message: "Legions Toolbox connection is not configured.",
       });
     }
 
+    let stage: LtbStage = "reserve_request";
     try {
-      const requestedAt = await reserveLtbRequest(req.user!.id);
-      if (!requestedAt) {
+      const savePending = mode === "localhost" ? reserveDevLtbRequest(req) : await reserveAccountRequest(req.user!.id);
+      if (!savePending) {
         return res.status(429).json({
           error: "rate_limited",
           message: "Wait a minute before requesting another application password.",
         });
       }
+      stage = "request_password";
       await requestLtbApplicationPassword(login);
-      if (!await savePendingLtbLogin(req.user!.id, login, requestedAt)) {
+      stage = "save_pending_login";
+      if (!await savePending(login)) {
         return res.status(409).json({ message: "Connection changed. Reopen the import dialog." });
       }
       return res.json({
@@ -100,15 +111,18 @@ export const ltbRoutes = (app: ExpressApp) => {
           message: "Legions Toolbox is limiting application password requests. Try again later.",
         });
       }
-      console.error("LTB application password request failed", { status: axiosStatus(err) });
+      logLtbFailure(mode, stage, startedAt, err);
       return res.status(502).json({
         error: "ltb_unavailable",
         message: "Could not request an application password from Legions Toolbox. Try again.",
       });
     }
-  });
+  };
+
+  app.post("/api/ltb/connect", requireAuth, connectLimit, connect("account"));
 
   app.post("/api/ltb/verify", requireAuth, verifyLimit, async (req: AuthenticatedRequest, res: Response) => {
+    const startedAt = performance.now();
     const applicationPassword = typeof req.body?.applicationPassword === "string"
       ? stripAppPasswordSpaces(req.body.applicationPassword)
       : "";
@@ -136,19 +150,22 @@ export const ltbRoutes = (app: ExpressApp) => {
           message: "That application password was rejected. Check the email and try again.",
         });
       }
-      console.error("LTB verify failed", { status: axiosStatus(err) });
+      logLtbFailure("account", "verify_password", startedAt, err);
       return res.status(502).json({
         error: "ltb_unavailable",
         message: "Could not verify the application password with Legions Toolbox. Try again.",
       });
     }
 
+    let stage: LtbStage = "encrypt_password";
     try {
-      if (!await saveConnectedLtbPassword(user, encryptSecret(applicationPassword))) {
+      const encrypted = encryptSecret(applicationPassword);
+      stage = "save_password";
+      if (!await saveConnectedLtbPassword(user, encrypted)) {
         return res.status(409).json({ message: "Connection changed. Reopen the import dialog." });
       }
-    } catch {
-      console.error("Failed to store LTB application password");
+    } catch (err) {
+      logLtbFailure("account", stage, startedAt, err);
       return res.status(500).json({
         error: "ltb_unavailable",
         message: "The password was accepted, but it could not be saved. Try again.",
@@ -171,57 +188,10 @@ export const ltbRoutes = (app: ExpressApp) => {
     });
   });
 
-  app.post("/api/ltb/dev/connect", localOnly, connectLimit, async (req: AuthenticatedRequest, res: Response) => {
-    const login = typeof req.body?.login === "string" ? req.body.login.trim() : "";
-    if (!login) {
-      return res.status(400).json({
-        error: "login_required",
-        message: "Enter your Legions Toolbox username or email.",
-      });
-    }
-
-    try {
-      assertLtbHandshakeConfigured();
-    } catch {
-      console.error("LTB handshake is not configured");
-      return res.status(500).json({
-        error: "ltb_unavailable",
-        message: "Legions Toolbox connection is not configured.",
-      });
-    }
-
-    const savePending = reserveDevLtbRequest(req);
-    if (!savePending) {
-      return res.status(429).json({
-        error: "rate_limited",
-        message: "Wait a minute before requesting another application password.",
-      });
-    }
-
-    try {
-      await requestLtbApplicationPassword(login);
-      if (!savePending(login)) return res.status(409).json({ message: "Connection changed. Reopen the import dialog." });
-      return res.json({
-        status: "accepted",
-        ltbLogin: login,
-        message: "Check the email on your Legions Toolbox account for an application password.",
-      });
-    } catch (err: unknown) {
-      if (axiosStatus(err) === 429) {
-        return res.status(429).json({
-          error: "rate_limited",
-          message: "Legions Toolbox is limiting application password requests. Try again later.",
-        });
-      }
-      console.error("LTB application password request failed", { status: axiosStatus(err) });
-      return res.status(502).json({
-        error: "ltb_unavailable",
-        message: "Could not request an application password from Legions Toolbox. Try again.",
-      });
-    }
-  });
+  app.post("/api/ltb/dev/connect", localOnly, connectLimit, connect("localhost"));
 
   app.post("/api/ltb/dev/verify", localOnly, verifyLimit, async (req: AuthenticatedRequest, res: Response) => {
+    const startedAt = performance.now();
     const applicationPassword = typeof req.body?.applicationPassword === "string"
       ? stripAppPasswordSpaces(req.body.applicationPassword)
       : "";
@@ -249,7 +219,7 @@ export const ltbRoutes = (app: ExpressApp) => {
           message: "That application password was rejected. Check the email and try again.",
         });
       }
-      console.error("LTB verify failed", { status: axiosStatus(err) });
+      logLtbFailure("localhost", "verify_password", startedAt, err);
       return res.status(502).json({
         error: "ltb_unavailable",
         message: "Could not verify the application password with Legions Toolbox. Try again.",
@@ -259,8 +229,8 @@ export const ltbRoutes = (app: ExpressApp) => {
     let ltbAppPassword: LtbAppPassword;
     try {
       ltbAppPassword = encryptSecret(applicationPassword);
-    } catch {
-      console.error("Failed to store LTB application password");
+    } catch (err) {
+      logLtbFailure("localhost", "encrypt_password", startedAt, err);
       return res.status(500).json({
         error: "ltb_unavailable",
         message: "The password was accepted, but it could not be saved. Try again.",

@@ -29,3 +29,15 @@ In development, the [classic localhost panel](http://localhost:3000/?ui=classic)
 The localhost browser stores only an opaque signed session ID for Toolbox. The development server keeps the link and encrypted password in memory for 30 minutes after a connection update. Disconnect removes the credentials immediately. Restarting the server clears all local links.
 
 Each server process limits Toolbox connection requests to 10 and verification attempts to 5 per minute, keyed by the authenticated account or the localhost panel session. These limits are independent of the one-minute email cooldown. The signed-in email cooldown persists in MongoDB across restarts and disconnects.
+
+### Troubleshooting Toolbox connections
+
+Search the server logs for `ltb_handshake_failed`. Each entry identifies the mode (`account` or `localhost`) and the failing stage. `durationMs` measures time since the route handler started. For a password request that returned 502, check the stage first.
+
+| Stage | What happened |
+| --- | --- |
+| `reserve_request` | Battleground failed to reserve the email request before calling Toolbox. |
+| `request_password` | The call failed or Toolbox returned an unexpected response. Check `code` for a transport error, or `httpStatus` and `responseFormat` when a response arrived. |
+| `save_pending_login` | Toolbox accepted the request, but Battleground failed to save the pending login. Check for an email before retrying. |
+
+For database failures, look for the MongoDB error type and numeric `dbCode`. The log deliberately excludes logins, account IDs, raw exceptions, headers and response bodies. A new password request can invalidate an existing Toolbox connection.
