@@ -29,7 +29,7 @@ export const getDecksForPlayer = async (user: AuthenticatedUser, legion: string 
     query['legion'] = { $in: legion };
   }
 
-  const decks = await db.collection<DeckResponse>("decks").find(query).toArray();
+  const decks = await db.collection<DeckResponse>("decks").find(query, { projection: { toolboxImport: 0 } }).toArray();
   return (await hydrateDecks(decks.reverse())).map(normalizeDeck);
 }
 
@@ -97,19 +97,27 @@ export const updateDeckById = async (user: AuthenticatedUser, deckId: string, up
   return getHydratedDeck<DeckResponse>("decks", { _id: updatedDeck._id, userId: user.id });
 }
 
+// Copies and publications are independent of the original Toolbox import.
+export function deckCopyFields<T extends DeckResponse & { toolboxImport?: boolean }>(source: T): Omit<T, "_id" | "cards" | "id" | "toolboxImport"> {
+  const copy = normalizeDeck(source);
+  delete copy._id;
+  delete copy.cards;
+  delete copy.id;
+  delete copy.toolboxImport;
+  return copy;
+}
+
 export const duplicateDeckById = async (user: AuthenticatedUser, deckId: string): Promise<DeckResponse> => {
   const existingDeck = await getDeckById(user, deckId);
   if (!existingDeck) {
     throw new DeckServiceError("not_found", "Deck not found or you don't have permission to duplicate this deck");
   }
-  const newDeck: DeckResponse = {
-    ...normalizeDeck(existingDeck),
+  const newDeck = {
+    ...deckCopyFields(existingDeck),
     name: existingDeck.name + " Copy",
     created_at: new Date(),
     updated_at: new Date(),
   };
-  delete newDeck._id;
-  delete newDeck.cards;
   return insertOneDeck(newDeck);
 }
 
@@ -122,7 +130,8 @@ export async function importToolboxDeck(user: AuthenticatedUser, input: unknown)
   // Recheck ownership even when the player already previewed this deck.
   const source = await loadPlayerToolboxDeck(user, input.id);
   const db = getDatabase();
-  if (await db.collection("decks").findOne({ id: source.id, userId: user.id })) {
+  // Older imports lack the unique index marker, so still check their original ID.
+  if (await db.collection("decks").findOne({ id: source.id, userId: user.id }, { projection: { _id: 1 } })) {
     throw new DeckServiceError("conflict", "You already have a deck with id " + source.id);
   }
 
@@ -157,7 +166,7 @@ export async function importToolboxDeck(user: AuthenticatedUser, input: unknown)
   }
   // Validate using the catalogue records we already read, but persist only IDs.
   validateDeckComposition({ ...deck, cards });
-  await db.collection<DeckResponse>("decks").insertOne(deck);
+  await db.collection("decks").insertOne({ ...deck, toolboxImport: true });
   return deck;
 }
 

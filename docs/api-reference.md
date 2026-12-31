@@ -38,14 +38,14 @@ Deck grids and pickers request `view=summary` to avoid loading every card in eve
 
 ## Toolbox deck import
 
-Signed-in players check `GET /api/ltb/status`, submit a Toolbox username or email as `login` to `POST /api/ltb/connect`, and send the emailed `applicationPassword` to `POST /api/ltb/verify`. Use `DELETE /api/ltb/disconnect` to remove the link. Password requests are limited to one per minute per account even across disconnects. Only an accepted request replaces the saved link with a pending login.
+Signed-in players check `GET /api/ltb/status`, submit a Toolbox username or email as `login` to `POST /api/ltb/connect`, and send the emailed `applicationPassword` to `POST /api/ltb/verify`. Use `DELETE /api/ltb/disconnect` to remove the link. Password requests are limited to one per minute per account even across disconnects. Only an accepted request replaces the saved link with a pending login. Excessive attempts return `429 rate_limited`. The per-route limits also return `Retry-After`.
 
 The browser extracts the numeric ID from a Toolbox deck URL or accepts the ID directly. Both requests go to Battleground.
 
 - `GET /api/toolboxDecks/:deckId` returns a preview. The server fetches the deck using the connected owner's credentials. A [localhost development session](./security.md#legions-toolbox) can also preview while signed out.
 - `POST /api/importDecks` requires a signed-in Battleground user, a CSRF token, and a body containing only a numeric ID string, such as `{ "id": "7674" }`. The server fetches the deck again, checks ownership, validates the contents and saves local card references. Success returns `201 Created` with `{ success, message, deck }`. Use `deck._id` for the local copy.
 
-Preview and import return `409 ltb_not_connected` for a missing connection, `401 ltb_credentials_rejected` for a revoked password, or `403 ltb_deck_not_owned` for another owner's deck. Existing copies remain available after disconnecting.
+Preview and import return `409 ltb_not_connected` for a missing connection, `401 ltb_credentials_rejected` for a revoked password, or `403 ltb_deck_not_owned` for another owner's deck. Existing copies remain available after disconnecting. Concurrent imports of the same deck by the same player return one creation and a `409` conflict for the duplicate. Editor copies have independent identities.
 
 ## Socket.IO
 

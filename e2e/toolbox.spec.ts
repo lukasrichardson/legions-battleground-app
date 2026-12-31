@@ -19,8 +19,9 @@ test("Toolbox cooldown, rejected email, ownership, revocation and disconnect", a
   try {
     await users.deleteOne(account);
     expect((await save("4938")).status()).toBe(409);
-    const calls = await Promise.all([connect(), connect(), connect()]);
-    expect(calls.map(r => r.status()).sort()).toEqual([200, 429, 429]);
+    // Keep the scenario within five requests so one immediate CI retry fits the account limit.
+    const calls = await Promise.all([connect(), connect()]);
+    expect(calls.map(r => r.status()).sort()).toEqual([200, 429]);
     expect((await post("/api/ltb/verify", { applicationPassword: "wrong" })).status()).toBe(401);
     expect((await post("/api/ltb/verify", { applicationPassword: "test password" })).status()).toBe(200);
     const linked = { status: "connected", ltbLogin: "owner@example.test" };
@@ -33,8 +34,14 @@ test("Toolbox cooldown, rejected email, ownership, revocation and disconnect", a
     }
     expect((await save("403")).status()).toBe(403);
     expect((await save("404")).status()).toBe(404);
-    const imported = await save("4938");
-    expect(imported.status()).toBe(201);
+    const attempts = await Promise.all([save("4938"), save("4938")]);
+    expect(attempts.map(result => result.status()).sort()).toEqual([201, 409]);
+    expect(await db.collection("decks").countDocuments({ userId: account.oauthId, id: "4938" })).toBe(1);
+    // The two requests might serialize at the precheck. Exercise the database constraint directly too.
+    await expect(db.collection("decks").insertOne({
+      userId: account.oauthId, id: "4938", toolboxImport: true,
+    })).rejects.toMatchObject({ code: 11000 });
+    const imported = attempts.find(result => result.status() === 201)!;
     const { deck } = await imported.json();
     expect((await save("4938")).status()).toBe(409);
 
@@ -44,7 +51,16 @@ test("Toolbox cooldown, rejected email, ownership, revocation and disconnect", a
     expect((await page.request.get("/api/toolboxDecks/4938")).status()).toBe(401);
     const saved = await page.request.get(`/api/decks/${deck._id}`);
     expect(saved.status()).toBe(200);
-    expect((await saved.json()).cards_in_deck).toHaveLength(2);
+    const detail = await saved.json();
+    expect(detail.cards_in_deck).toHaveLength(2);
+    expect(detail).not.toHaveProperty("toolboxImport");
+    const decks = await (await page.request.get("/api/decks")).json();
+    const listed = decks.find((item: { _id: string }) => item._id === deck._id);
+    expect(listed).toBeDefined();
+    expect(listed).not.toHaveProperty("toolboxImport");
+    const edited = await page.request.patch(`/api/decks/${deck._id}`, { headers, data: { subtitle: "Still editable" } });
+    expect(edited.status()).toBe(200);
+    expect(await edited.json()).not.toHaveProperty("toolboxImport");
     expect((await status()).status).toBe("invalid");
     expect((await save("4938")).status()).toBe(409);
     expect(await db.collection("decks").countDocuments({ userId: account.oauthId, id: { $in: ["403", "404"] } })).toBe(0);
@@ -68,6 +84,11 @@ test("signed-out Toolbox panel uses a separate local session and preserves its c
   const connect = () => page.request.post("/api/ltb/dev/connect", { headers, data: { login: "owner@example.test" } });
   expect((await connect()).status()).toBe(200);
   expect((await page.request.post("/api/ltb/dev/verify", { headers, data: { applicationPassword: "test password" } })).status()).toBe(200);
+  const cookies = await page.context().cookies();
+  expect(cookies.some(cookie => cookie.name === "ltb_dev")).toBe(false);
+  const session = cookies.find(cookie => cookie.name === "ltb_dev_session");
+  expect(session?.httpOnly).toBe(true);
+  expect(decodeURIComponent(session!.value)).toMatch(/^s:[0-9a-f-]{36}\.[a-zA-Z0-9+/]+$/);
   expect((await page.request.get("/api/toolboxDecks/4938")).status()).toBe(200);
   expect((await page.request.post("/api/importDecks", { headers, data: { id: "4938" } })).status()).toBe(401);
   expect((await page.request.delete("/api/ltb/dev/disconnect", { headers })).status()).toBe(200);

@@ -187,7 +187,7 @@ describe("deck HTTP contracts (real controllers, services, and error middleware)
       mocks.fetchToolboxDeckById.mockResolvedValueOnce(source);
       const response = await request("/api/importDecks", "POST", { id: source.id });
       expect(response.status).toBe(409);
-      expect(mocks.findOne).toHaveBeenCalledWith({ id: "4938", userId: "player-1" });
+      expect(mocks.findOne).toHaveBeenCalledWith({ id: "4938", userId: "player-1" }, { projection: { _id: 1 } });
       expect(mocks.insertOne).not.toHaveBeenCalled();
     });
 
@@ -202,7 +202,7 @@ describe("deck HTTP contracts (real controllers, services, and error middleware)
       expect(mocks.getHydratedDeck).not.toHaveBeenCalled();
       expect(mocks.fetchToolboxDeckById).toHaveBeenCalledWith(expect.objectContaining({ deckId: source.id }));
       expect(mocks.insertOne).toHaveBeenCalledWith(expect.objectContaining({
-        userId: "player-1", id: source.id, cards_in_deck: [card._id], guardians: [guardian._id],
+        userId: "player-1", id: source.id, toolboxImport: true, cards_in_deck: [card._id], guardians: [guardian._id],
       }));
       expect(mocks.insertOne.mock.calls[0][0]).not.toHaveProperty("cards");
     });
@@ -218,29 +218,28 @@ describe("deck HTTP contracts (real controllers, services, and error middleware)
   });
 
   it("duplicates a private deck through the shared creation contract", async () => {
-    mocks.getHydratedDeck.mockResolvedValueOnce(deck).mockResolvedValueOnce({ ...deck, name: "Angels Copy" });
+    mocks.getHydratedDeck.mockResolvedValueOnce({ ...deck, id: "4938", toolboxImport: true }).mockResolvedValueOnce({ ...deck, name: "Angels Copy" });
     const response = await request(`/api/decks/${deckId}/duplicate`, "POST");
     expect(response.status).toBe(201);
     expect((await response.json()).deck.name).toBe("Angels Copy");
     const [stored] = mocks.insertOne.mock.calls[0];
     expect(stored).toMatchObject({ name: "Angels Copy", userId: "player-1", tokens: [] });
-    expect(stored).not.toHaveProperty("_id");
-    expect(stored).not.toHaveProperty("cards");
+    for (const field of ["_id", "cards", "id", "toolboxImport"]) expect(stored).not.toHaveProperty(field);
   });
 
   it("copies a public deck into the caller's library without publication metadata", async () => {
-    const published = { ...deck, userId: "source-author", author: "Author", published_date: new Date() };
+    const published = { ...deck, id: "4938", userId: "source-author", author: "Author", published_date: new Date() };
     mocks.getHydratedDeck.mockResolvedValueOnce(published).mockResolvedValueOnce(deck);
     const response = await request(`/api/decks/${deckId}`, "POST");
     expect(response.status).toBe(201);
     const [stored] = mocks.insertOne.mock.calls[0];
     expect(stored).toMatchObject({ name: "Angels Copy", userId: "player-1" });
-    for (const field of ["_id", "cards", "published_date", "author"]) expect(stored).not.toHaveProperty(field);
+    for (const field of ["_id", "cards", "id", "toolboxImport", "published_date", "author"]) expect(stored).not.toHaveProperty(field);
   });
 
   it("publishes an owned deck with its public alias and preserves the full response", async () => {
     const published = { ...deck, author: "ChosenAlias", published_date: new Date("2026-01-02") };
-    mocks.getHydratedDeck.mockResolvedValueOnce(deck).mockResolvedValueOnce(published);
+    mocks.getHydratedDeck.mockResolvedValueOnce({ ...deck, id: "4938", toolboxImport: true }).mockResolvedValueOnce(published);
     mocks.findOne.mockResolvedValueOnce(null).mockResolvedValueOnce({ alias: "ChosenAlias" });
     const response = await request("/api/published_decks", "POST", { _id: deckId.toString() });
     expect(response.status).toBe(201);
@@ -248,8 +247,7 @@ describe("deck HTTP contracts (real controllers, services, and error middleware)
     expect(mocks.getHydratedDeck).toHaveBeenNthCalledWith(1, "decks", { _id: deckId, userId: "player-1" });
     const [stored] = mocks.insertOne.mock.calls[0];
     expect(stored).toMatchObject({ author: "ChosenAlias", userId: "player-1" });
-    expect(stored).not.toHaveProperty("_id");
-    expect(stored).not.toHaveProperty("cards");
+    for (const field of ["_id", "cards", "id", "toolboxImport"]) expect(stored).not.toHaveProperty(field);
   });
 
   it.each([
@@ -336,6 +334,7 @@ describe("deck HTTP contracts (real controllers, services, and error middleware)
       expect(response.status).toBe(status);
       expect(response.headers.get("content-type")).toContain("application/json");
       expect(JSON.stringify(await response.json())).not.toContain("private database details");
+      if (status === 409) expect(log).not.toHaveBeenCalled();
     } finally {
       log.mockRestore();
     }

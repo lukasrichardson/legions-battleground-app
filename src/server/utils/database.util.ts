@@ -1,4 +1,5 @@
 import { MongoClient, ServerApiVersion } from 'mongodb';
+import { ensureDatabaseIndexes } from './databaseIndexes';
 
 let client: MongoClient | null = null;
 
@@ -27,10 +28,7 @@ export const connectToDatabase = async (): Promise<MongoClient> => {
   try {
     await client.connect();
     await client.db("admin").command({ ping: 1 });
-    await client.db(getDatabaseName()).collection("users").createIndex(
-      { oauthId: 1 },
-      { unique: true, name: "users_oauthId_unique" }
-    );
+    await ensureDatabaseIndexes(client.db(getDatabaseName()));
     console.log("Connected to MongoDB for game utilities");
     return client;
   } catch (error) {

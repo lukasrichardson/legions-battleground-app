@@ -110,6 +110,14 @@ test("Toolbox import, editor copy, publication and editor deletion send valid CS
     expect((await deleted).status()).toBe(200);
     await expect(page).toHaveURL(/\/decks$/);
     expect((await page.request.get(`/api/decks/${copy._id}`)).status()).toBe(404);
+
+    // The saved link survives navigation, but a second import must leave just the original.
+    await page.getByRole("button", { name: /Import/i }).first().click();
+    await input.fill(id);
+    await page.getByRole("button", { name: "Generate Preview", exact: true }).click();
+    await submit.click();
+    await expect(page.getByRole("dialog").getByRole("alert")).toContainText("already have a deck");
+    expect(await db.collection("decks").countDocuments({ userId: "e2e-player-one", id })).toBe(1);
   } finally {
     try {
       await users.deleteOne({ oauthId: "e2e-player-one" });

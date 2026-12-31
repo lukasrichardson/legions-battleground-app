@@ -85,7 +85,7 @@ export async function getHydratedDeck<T extends DeckResponse>(
         },
       },
     },
-    { $unset: "all_card_ids" },
+    { $unset: ["all_card_ids", "toolboxImport"] },
   ]).toArray();
   return deck[0] ?? null;
 }

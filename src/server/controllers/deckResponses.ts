@@ -56,14 +56,14 @@ export const deckErrorHandler: ErrorRequestHandler = (error: unknown, _req, res,
     return res.status(400).json({ error: "Bad request", message: error.message });
   }
 
+  // Duplicate writes are expected conflicts. Mongo's error includes the user's key values.
+  if (error && typeof error === "object" && "code" in error && error.code === 11000) {
+    return res.status(409).json({ error: "Conflict", message: "A deck with this ID or name already exists" });
+  }
   console.error("Deck API error:", error);
-  if (error && typeof error === "object") {
-    if ("code" in error && error.code === 11000) {
-      return res.status(409).json({ error: "Conflict", message: "A deck with this ID or name already exists" });
-    }
-    if ("name" in error && (error.name === "MongoNetworkError" || error.name === "MongoTimeoutError" || error.name === "MongoServerSelectionError")) {
-      return res.status(503).json({ error: "Service unavailable", message: "Database connection failed. Please try again later." });
-    }
+  if (error && typeof error === "object" && "name" in error &&
+    (error.name === "MongoNetworkError" || error.name === "MongoTimeoutError" || error.name === "MongoServerSelectionError")) {
+    return res.status(503).json({ error: "Service unavailable", message: "Database connection failed. Please try again later." });
   }
   return res.status(500).json({ error: "Internal server error", message: "An unexpected error occurred while processing the deck request" });
 };
