@@ -1,6 +1,7 @@
 import type { ToolboxCard, ToolboxDeckResponse } from "../../shared/interfaces/DeckResponse";
 import axios from "axios";
 import { assertLtbCredentialKeyConfigured, stripAppPasswordSpaces } from "./ltbCredentials.util";
+import { UnexpectedLtbResponse } from "./ltbDiagnostics.util";
 
 const LTB_USER_AGENT = "Legions-Battleground-Server/1.0.0";
 
@@ -54,7 +55,9 @@ export async function requestLtbApplicationPassword(login: string) {
       ...credentialRequestOptions,
     }
   );
-  if (response.status !== 200 || response.data?.status !== "accepted") throw new Error("Unexpected Toolbox response");
+  if (response.status !== 200 || response.data?.status !== "accepted") {
+    throw new UnexpectedLtbResponse(response.status, response.data);
+  }
 }
 
 export async function verifyLtbCredentials(login: string, applicationPassword: string) {
@@ -66,7 +69,9 @@ export async function verifyLtbCredentials(login: string, applicationPassword: s
     },
     ...credentialRequestOptions,
   });
-  if (response.status !== 200 || response.data?.ok !== true) throw new Error("Unexpected Toolbox verification response");
+  if (response.status !== 200 || response.data?.ok !== true) {
+    throw new UnexpectedLtbResponse(response.status, response.data);
+  }
 }
 
 export async function fetchToolboxDeckById({ deckId, authorization }: { deckId: string; authorization: string }) {
