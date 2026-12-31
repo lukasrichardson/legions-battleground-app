@@ -9,8 +9,9 @@ import {
   toR2ObjectKey,
 } from "../src/server/utils/r2CardImageSync";
 import { mapToolboxCard, type ToolboxCard } from "../src/server/utils/toolboxCardImport";
+import { ltbApiBase } from "../src/server/utils/ltb.util";
 
-const TOOLBOX_CARDS_URL = "https://api.legionstoolbox.com/index.php/wp-json/lraw/v1/cards/get-cards";
+const TOOLBOX_CARDS_URL = ltbApiBase() + "/cards/get-cards";
 const IMAGE_SYNC_CONCURRENCY = 5;
 
 function required(name: string): string {

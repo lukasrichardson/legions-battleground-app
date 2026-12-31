@@ -1,25 +1,22 @@
 import { ObjectId } from "mongodb";
 
-export interface ToolboxDeckResponse {
+export interface ToolboxCard {
   id?: string | number;
-  name: string;
-  subtitle: string;
-  legion: string;
-  userId?: string;
-  cards_in_deck: {
-    [key: string]: {
-      name: string;
-      code: string;
-      image: string;
-      legion: string;
-      set: string;
-      variant: string;
-      rarity: string;
-      type: string;
-      qty: number;
-    }
-  }
+  name?: string;
+  code?: string;
+  image?: string;
+  thumb?: string;
 }
+
+export interface ToolboxDeckResponse {
+  id: string;
+  name: string;
+  subtitle?: string;
+  legion: string;
+  /** One entry per copy in Toolbox order. */
+  cards_in_deck: ToolboxCard[];
+}
+
 interface NamesObject {
   names: string[];
 }

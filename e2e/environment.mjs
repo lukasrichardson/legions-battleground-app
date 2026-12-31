@@ -19,6 +19,10 @@ export function resolveE2eEnvironment(source = process.env) {
   return {
     NODE_ENV: "development",
     E2E_TEST_MODE: "true",
+    // Always replace real .env credentials, including for a developer running Playwright locally.
+    LTB_API_BASE: "http://127.0.0.1:39021",
+    LTB_HANDSHAKE_SECRET: "local-e2e-handshake",
+    LTB_CREDENTIAL_KEY: Buffer.alloc(32, 1).toString("base64"),
     MONGO_URL: mongoUrl,
     MONGO_DB_NAME: mongoDbName,
     NEXTAUTH_URL: source.NEXTAUTH_URL ?? "http://localhost:3100",

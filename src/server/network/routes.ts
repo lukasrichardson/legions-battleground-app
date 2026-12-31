@@ -8,13 +8,12 @@ import { BanlistInputError, getSrlStatusOptions, getSrlTitleFilter, updateBanlis
 import { ExpressApp } from '../interfaces/ExpressTypes';
 import decksController from '../controllers/decks.controller';
 import publishedDecksController from '../controllers/publishedDecks.controller';
-import { DeckValidationError, validateDeckCompositionByIds } from "../services/api/DeckValidationService";
 import { parseCardPagination, parseCardSearch } from "../utils/queryValidation.util";
 import { AliasTakenError, AliasValidationError, deleteAliasForUser, getAliasForUser, setAliasForUser } from "../services/api/AliasService";
-import { specialDeckFieldForCardType } from "@/shared/deckComposition";
 import { RoomService } from "../services/game/RoomService";
 import { passwordOrUndefined } from "../services/game/roomPassword";
 import { issueAdmissionGrant, ROOM_ADMISSION_COOKIE, ROOM_ADMISSION_TTL_MS } from "./roomAdmissionTicket";
+import { ltbRoutes } from "./ltb.routes";
 
 const roomService = new RoomService();
 
@@ -191,98 +190,6 @@ export const routes = (app: ExpressApp) => {
   }
   );
 
-  app.post("/api/importDecks", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
-    if (typeof req.body?.name !== "string" || !req.body.name.trim() || req.body.name.length > 120) {
-      return res.status(400).send("name must be a non-empty string of at most 120 characters");
-    }
-    if (typeof req.body.id !== "string" || !req.body.id.trim() || req.body.id.length > 100) {
-      return res.status(400).send("A valid Toolbox deck ID is required");
-    }
-    if (!Array.isArray(req.body.cards_in_deck) || req.body.cards_in_deck.length < 1 || req.body.cards_in_deck.length > 500) {
-      return res.status(400).send("An import must contain between 1 and 500 cards");
-    }
-    const invalidCard = req.body.cards_in_deck.some((card: unknown) => {
-      if (!card || typeof card !== "object" || Array.isArray(card)) return true;
-      const { code, name } = card as Record<string, unknown>;
-      return (code !== undefined && (typeof code !== "string" || code.length > 100))
-        || (name !== undefined && (typeof name !== "string" || name.length > 200))
-        || (!code && !name);
-    });
-    if (invalidCard) {
-      return res.status(400).send("Each imported card must have a string code or name");
-    }
-    if (req.body.subtitle !== undefined && (typeof req.body.subtitle !== "string" || req.body.subtitle.length > 500)) {
-      return res.status(400).send("subtitle must be a string of at most 500 characters");
-    }
-    
-    const db = getDatabase();
-    
-    // Check if deck with this ID already exists for this user
-    const existingDeckWithId = await db.collection("decks").findOne({ 
-      id: req.body.id,
-      userId: req.user!.id 
-    });
-    if (existingDeckWithId) {
-      return res.status(400).send("You already have a deck with id " + req.body.id);
-    }
-    // if legion is "mythical-beasts" change it to "Mythical Beasts"  otherwise capitalize first letter and lowercase the rest
-    let legion = null;
-    if (typeof req.body.legion !== 'string' || !req.body.legion.trim() || req.body.legion.length > 100) {
-      return res.status(400).send("legion is required and must be a string");
-    }
-    if (req.body.legion.toLowerCase() === "mythical-beasts") {
-      legion = "Mythical Beasts";
-    } else {
-      legion = req.body.legion.charAt(0).toUpperCase() + req.body.legion.slice(1).toLowerCase();
-    }
-    
-    const newDeck = {
-      id: req.body.id,
-      name: req.body.name,
-      cards_in_deck: [] as ObjectId[],
-      side_deck: [],
-      warlords: [] as ObjectId[],
-      synergies: [] as ObjectId[],
-      veilRealms: [] as ObjectId[],
-      guardians: [] as ObjectId[],
-      tokens: [] as ObjectId[],
-      legion,
-      subtitle: req.body.subtitle,
-      userId: req.user!.id,
-      created_at: new Date(),
-      updated_at: new Date(),
-    };
-
-    console.log("Importing deck:", req.body.legion, newDeck.legion);
-
-    for (let i = 0 ; i < req.body.cards_in_deck.length; i++) {
-      // Toolbox card codes identify a specific variation; names do not.
-      let mongoCard = await db.collection("cards").findOne({ card_code: req.body.cards_in_deck[i].code });
-      if (!mongoCard) {
-        // Keep title matching only for legacy Toolbox payloads missing a code.
-        mongoCard = await db.collection("cards").findOne({ title: req.body.cards_in_deck[i].name });
-        if (!mongoCard) {
-          console.log("Card not found in database:", req.body.cards_in_deck[i] );
-        return res.status(400).send("Card " + req.body.cards_in_deck[i].name + " code" + req.body.cards_in_deck[i].code + " not found in database");
-        }
-      }
-      const specialField = specialDeckFieldForCardType(mongoCard.card_type?.names?.[0]);
-      if (specialField) newDeck[specialField].push(mongoCard._id);
-      else newDeck.cards_in_deck.push(mongoCard._id);
-      if (i === req.body.cards_in_deck.length - 1) {
-        try {
-          await validateDeckCompositionByIds(newDeck as DeckResponse);
-        } catch (error) {
-          if (error instanceof DeckValidationError) return res.status(400).send(error.message);
-          throw error;
-        }
-        const result = await db.collection("decks").insertOne(newDeck);
-        return res.status(200).send({ _id: result.insertedId, ...newDeck });
-      }
-    } 
-  }
-  );
-
   app.get("/api/banlist", async (req: Request, res: Response) => {
     const db = getDatabase();
     const banlist = await db.collection("banlist").find({}).toArray();
@@ -301,6 +208,7 @@ export const routes = (app: ExpressApp) => {
   }
   );
 
+  ltbRoutes(app);
   decksController(app);
   publishedDecksController(app);
 }

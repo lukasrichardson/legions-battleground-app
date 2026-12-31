@@ -17,9 +17,9 @@ R2 bucket: legions-battleground-images/cards/<filename>
 R2_PUBLIC_BASE_URL → browser → service-worker Cache Storage
 ```
 
-- Toolbox remains the card-data and deck-import source.
+- Toolbox serves the public card catalogue (`GET /cards/get-cards`) and card images without credentials. Battleground fetches owned decks separately on the server using the connected player's application password.
 - R2 is the browser-facing card-image source.
-- The production app requires only `R2_PUBLIC_BASE_URL`.
+- For image delivery, the production app requires only `R2_PUBLIC_BASE_URL`.
 - `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, and `R2_SECRET_ACCESS_KEY` are local migration configuration and must never be deployed to the browser.
 
 ## Image migration
@@ -65,4 +65,4 @@ The cache name is `legions-card-images-v2`. A new worker activation removes olde
 
 - [tests/r2-card-image-sync.test.ts](./tests/r2-card-image-sync.test.ts) validates R2 object keys, collision detection, and historical URL inclusion.
 - [tests/service-worker.test.ts](./tests/service-worker.test.ts) validates R2 worker routing and rejected request classes.
-- [tests/toolbox-deck-client.test.ts](./tests/toolbox-deck-client.test.ts) validates the direct browser Toolbox deck request and response parsing.
+- [tests/toolbox-deck-client.test.ts](./tests/toolbox-deck-client.test.ts) checks deck ID and URL parsing, server-side response validation, and card quantities.

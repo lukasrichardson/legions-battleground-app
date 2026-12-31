@@ -1,4 +1,5 @@
-import { createHmac } from "node:crypto";
+import { devSessionId, isLocalToolboxRequest } from "../utils/ltbDevSession.util";
+import { createHmac, randomUUID } from "node:crypto";
 import { Router, type ErrorRequestHandler, type Request } from "express";
 import { getToken } from "next-auth/jwt";
 import { doubleCsrf } from "csrf-csrf";
@@ -35,8 +36,26 @@ export function createCsrfProtection(origin: string, authSecret: string) {
       const token = await getToken({ req, secret: authSecret, secureCookie: secure });
       // Legacy JWTs remain usable until NextAuth upgrades them on session refresh.
       const sessionId = token?.csrfSessionId ?? token?.jti;
+      const issuingToken = req.method === "GET" && req.path === "/api/csrf";
+      let devSession = devSessionId(req);
+      if (issuingToken && isLocalToolboxRequest(req)) {
+        if (req.signedCookies?.ltb_dev) res.clearCookie("ltb_dev", { path: "/" });
+        if (!devSession) {
+          devSession = randomUUID();
+          res.cookie("ltb_dev_session", devSession, { signed: true, httpOnly: true, sameSite: "strict", secure, path: "/" });
+        }
+      }
+      res.locals.ltbSessionId = devSession;
       if (!token?.sub || typeof sessionId !== "string" || !sessionId) {
-        return res.status(401).json({ error: "Authentication required" });
+        // The signed-out Toolbox panel gets its own session, limited to loopback in development.
+        const devWrite = (req.method === "POST" && ["/api/ltb/dev/connect", "/api/ltb/dev/verify"].includes(req.path))
+          || (req.method === "DELETE" && req.path === "/api/ltb/dev/disconnect");
+        if (!isLocalToolboxRequest(req) || (!issuingToken && !devWrite)) {
+          return res.status(401).json({ error: "Authentication required" });
+        }
+        if (!devSession) return res.status(401).json({ error: "Local session required" });
+        sessions.set(req, "ltb-dev:" + devSession);
+        return next();
       }
       sessions.set(req, sessionId);
     } catch {

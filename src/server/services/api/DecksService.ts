@@ -1,14 +1,15 @@
 import { getDatabase } from "@/server/utils/database.util";
-import { DeckResponse } from "@/shared/interfaces/DeckResponse";
-import { Filter } from "mongodb";
-import { normalizeDeck } from "@/shared/deckComposition";
-import { getHydratedDeck, hydrateDecks } from "./DeckHydrationService";
+import { DeckResponse, HydratedDeckCard } from "@/shared/interfaces/DeckResponse";
+import { Filter, ObjectId } from "mongodb";
+import { normalizeDeck, specialDeckFieldForCardType } from "@/shared/deckComposition";
+import { DECK_CARD_PROJECTION, getHydratedDeck, hydrateDecks } from "./DeckHydrationService";
 import { getDeckListSummaries } from "./DeckListSummaryService";
 import { DeckListItem, RecentDeckListItem } from "@/shared/interfaces/DeckListItem";
 
 import { AuthenticatedUser } from "@/server/interfaces/AuthenticatedUser";
 import { DeckServiceError, requireDeckObjectId } from "./DeckServiceError";
-import { DeckUpdateInput, parseDeckCreateInput } from "./DeckValidationService";
+import { DeckUpdateInput, parseDeckCreateInput, validateDeckComposition } from "./DeckValidationService";
+import { loadPlayerToolboxDeck } from "./ToolboxDeckService";
 
 export const insertOneDeck = async (deck: Omit<DeckResponse, "_id">): Promise<DeckResponse> => {
   const db = getDatabase();
@@ -28,7 +29,7 @@ export const getDecksForPlayer = async (user: AuthenticatedUser, legion: string 
     query['legion'] = { $in: legion };
   }
 
-  const decks = await db.collection<DeckResponse>("decks").find(query).toArray();
+  const decks = await db.collection<DeckResponse>("decks").find(query, { projection: { toolboxImport: 0 } }).toArray();
   return (await hydrateDecks(decks.reverse())).map(normalizeDeck);
 }
 
@@ -96,20 +97,77 @@ export const updateDeckById = async (user: AuthenticatedUser, deckId: string, up
   return getHydratedDeck<DeckResponse>("decks", { _id: updatedDeck._id, userId: user.id });
 }
 
+// Copies and publications are independent of the original Toolbox import.
+export function deckCopyFields<T extends DeckResponse & { toolboxImport?: boolean }>(source: T): Omit<T, "_id" | "cards" | "id" | "toolboxImport"> {
+  const copy = normalizeDeck(source);
+  delete copy._id;
+  delete copy.cards;
+  delete copy.id;
+  delete copy.toolboxImport;
+  return copy;
+}
+
 export const duplicateDeckById = async (user: AuthenticatedUser, deckId: string): Promise<DeckResponse> => {
   const existingDeck = await getDeckById(user, deckId);
   if (!existingDeck) {
     throw new DeckServiceError("not_found", "Deck not found or you don't have permission to duplicate this deck");
   }
-  const newDeck: DeckResponse = {
-    ...normalizeDeck(existingDeck),
+  const newDeck = {
+    ...deckCopyFields(existingDeck),
     name: existingDeck.name + " Copy",
     created_at: new Date(),
     updated_at: new Date(),
   };
-  delete newDeck._id;
-  delete newDeck.cards;
   return insertOneDeck(newDeck);
+}
+
+export async function importToolboxDeck(user: AuthenticatedUser, input: unknown): Promise<DeckResponse> {
+  if (!input || typeof input !== "object" || !("id" in input) || Object.keys(input).length !== 1
+      || typeof input.id !== "string" || !/^\d{1,100}$/.test(input.id)) {
+    throw new DeckServiceError("invalid_input", "Send only a numeric Toolbox deck ID");
+  }
+
+  // Recheck ownership even when the player already previewed this deck.
+  const source = await loadPlayerToolboxDeck(user, input.id);
+  const db = getDatabase();
+  // Older imports lack the unique index marker, so still check their original ID.
+  if (await db.collection("decks").findOne({ id: source.id, userId: user.id }, { projection: { _id: 1 } })) {
+    throw new DeckServiceError("conflict", "You already have a deck with id " + source.id);
+  }
+
+  const codes = source.cards_in_deck.flatMap(card => card.code ? [card.code] : []);
+  const titles = source.cards_in_deck.flatMap(card => card.name ? [card.name] : []);
+  const cards = await db.collection<HydratedDeckCard>("cards").find({
+    $or: [{ card_code: { $in: codes } }, { title: { $in: titles } }],
+  }, { projection: DECK_CARD_PROJECTION }).toArray();
+
+  const legion = source.legion.toLowerCase() === "mythical-beasts"
+    ? "Mythical Beasts"
+    : source.legion.charAt(0).toUpperCase() + source.legion.slice(1).toLowerCase();
+  const now = new Date();
+  const deck: DeckResponse = {
+    _id: new ObjectId(), id: source.id, userId: user.id,
+    name: source.name, subtitle: source.subtitle ?? "", legion,
+    cards_in_deck: [], side_deck: [], warlords: [], synergies: [], veilRealms: [], guardians: [], tokens: [],
+    created_at: now, updated_at: now,
+  };
+  // Preserve the first match when names are shared by multiple printings.
+  const byCode = new Map<string, HydratedDeckCard>();
+  const byTitle = new Map<string, HydratedDeckCard>();
+  for (const card of cards) {
+    if (!byCode.has(card.card_code)) byCode.set(card.card_code, card);
+    if (!byTitle.has(card.title)) byTitle.set(card.title, card);
+  }
+  for (const card of source.cards_in_deck) {
+    const match = (card.code && byCode.get(card.code)) || (card.name && byTitle.get(card.name));
+    if (!match) throw new DeckServiceError("invalid_input", "Card not found in the catalog: " + (card.code || card.name));
+    const field = specialDeckFieldForCardType(match.card_type?.names?.[0]) ?? "cards_in_deck";
+    deck[field].push(match._id);
+  }
+  // Validate using the catalogue records we already read, but persist only IDs.
+  validateDeckComposition({ ...deck, cards });
+  await db.collection("decks").insertOne({ ...deck, toolboxImport: true });
+  return deck;
 }
 
 export const createNewDeck = async (user: AuthenticatedUser, value: unknown): Promise<DeckResponse> => {

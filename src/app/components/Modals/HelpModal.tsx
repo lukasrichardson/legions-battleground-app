@@ -121,7 +121,7 @@ function HomeHelpContent() {
     <div className="space-y-5 text-sm leading-6 text-slate-300">
       <p>Create or join a room from the Play area. You need a saved deck before entering a match.</p>
       <HelpSection number="1" title="Prepare a deck">
-        <p>Build a deck in Battleground or import one from Legions Toolbox using the deck ID shown in the Toolbox deck URL.</p>
+        <p>Build a deck in Battleground or connect your <a href="https://legionstoolbox.com/decks" target="_blank" rel="noopener noreferrer" className="underline">Legions Toolbox</a> account to import a deck you own by ID or URL.</p>
       </HelpSection>
       <HelpSection number="2" title="Choose a room">
         <p>Create a Sandbox room for unrestricted testing, or create a regular room for guided setup, phases, and two-player match controls.</p>

@@ -351,14 +351,16 @@ test.describe("touch overlay matrix", () => {
     await signInAs(page, "e2e-player-one");
     const name = "LongImportedDeckName".repeat(16);
     await page.route("**/api/me/alias", (route) => route.fulfill({ json: { alias: "E2E_QA_Alias" } }));
-    await page.route("https://api.legionstoolbox.com/**", (route) => route.fulfill({ json: [{ data: {
-      name, legion: "E2E Legion", cards_in_deck: [{ id: "qa-card", qty: 40, type: "Warrior", image: "/logo.svg", thumb: "/logo.svg", code: "QA" }],
-    } }] }));
+    await page.route("**/api/ltb/status", route => route.fulfill({ json: { status: "connected" } }));
+    await page.route("**/api/toolboxDecks/4938", route => route.fulfill({ json: {
+      id: "4938", name, legion: "E2E Legion",
+      cards_in_deck: Array.from({ length: 40 }, () => ({ qty: 1, type: "Warrior", image: "/logo.svg", code: "QA" })),
+    } }));
     for (const size of [{ width: 320, height: 568 }, { width: 568, height: 240 }, { width: 1280, height: 320 }]) {
       await page.setViewportSize(size);
       await page.goto("/decks");
       await page.getByRole("button", { name: /Import/i }).first().click();
-      await page.getByLabel("Toolbox Deck ID", { exact: true }).fill("4938");
+      await page.getByLabel("Toolbox deck ID or URL", { exact: true }).fill("4938");
       await page.getByRole("button", { name: "Generate Preview", exact: true }).click();
       const dialog = page.getByRole("dialog");
       await expect(dialog.getByRole("button", { name: "Import Deck To Battleground", exact: true })).toBeVisible();
@@ -372,6 +374,9 @@ test.describe("touch overlay matrix", () => {
         await page.getByRole("button", { name: "Open account menu", exact: true }).click();
         await page.getByRole("menuitem", { name: "Edit username", exact: true }).click();
       }
+      // Next's development-only insights badge can cover Cancel at phone widths.
+      const badge = page.getByRole("button", { name: "Collapse issues badge", exact: true });
+      if (await badge.isVisible()) await badge.click();
       await page.getByRole("button", { name: "Remove username", exact: true }).click();
       await expectOverlayControls(page, page.getByRole("dialog"));
       await page.getByRole("button", { name: "Cancel", exact: true }).click();
