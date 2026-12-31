@@ -1,4 +1,5 @@
-import { Response } from "express";
+import { NextFunction, Response } from "express";
+import { rateLimit } from "express-rate-limit";
 import axios from "axios";
 import { requireAuth, AuthenticatedRequest } from "../middleware/auth";
 import { ExpressApp } from "../interfaces/ExpressTypes";
@@ -11,15 +12,43 @@ import {
   reserveLtbRequest,
   savePendingLtbLogin,
 } from "../utils/ltbUser.util";
-import { reserveDevLtbRequest, isLocalToolboxRequest, LtbDevSession, readLtbDevSession, writeLtbDevSession } from "../utils/ltbDevSession.util";
-import { LtbAppPassword } from "../../shared/interfaces/LtbUser";
+import { reserveDevLtbRequest, isLocalToolboxRequest, readLtbDevSession, writeLtbDevSession } from "../utils/ltbDevSession.util";
+import type { LtbAppPassword } from "../../shared/interfaces/LtbUser";
 
 function axiosStatus(err: unknown): number | undefined {
   if (axios.isAxiosError(err)) return err.response?.status;
   return undefined;
 }
 
+function localOnly(req: AuthenticatedRequest, res: Response, next: NextFunction) {
+  if (!isLocalToolboxRequest(req)) return res.status(404).json({ error: "not_found" });
+  if (req.method !== "GET" && !res.locals.ltbSessionId) {
+    return res.status(401).json({ error: "Local session required" });
+  }
+  next();
+}
+
 export const ltbRoutes = (app: ExpressApp) => {
+  // Use authenticated identities, not Render's shared proxy IP. Email delivery also
+  // has its own persistent one-minute cooldown, independent of this request budget.
+  const limits = {
+    windowMs: 60_000,
+    standardHeaders: "draft-8" as const,
+    legacyHeaders: false,
+    keyGenerator: (req: AuthenticatedRequest, res: Response) =>
+      req.user ? "user:" + req.user.id : "local:" + res.locals.ltbSessionId,
+  };
+  const connectLimit = rateLimit({
+    ...limits,
+    limit: 10,
+    message: { error: "rate_limited", message: "Too many connection requests. Please try again in a minute." },
+  });
+  const verifyLimit = rateLimit({
+    ...limits,
+    limit: 5,
+    message: { error: "rate_limited", message: "Too many verification attempts. Please try again in a minute." },
+  });
+
   app.get("/api/ltb/status", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     const user = await getLtbUser(req.user!.id);
     return res.json({
@@ -28,7 +57,7 @@ export const ltbRoutes = (app: ExpressApp) => {
     });
   });
 
-  app.post("/api/ltb/connect", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  app.post("/api/ltb/connect", requireAuth, connectLimit, async (req: AuthenticatedRequest, res: Response) => {
     const login = typeof req.body?.login === "string" ? req.body.login.trim() : "";
     if (!login) {
       return res.status(400).json({
@@ -79,7 +108,7 @@ export const ltbRoutes = (app: ExpressApp) => {
     }
   });
 
-  app.post("/api/ltb/verify", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
+  app.post("/api/ltb/verify", requireAuth, verifyLimit, async (req: AuthenticatedRequest, res: Response) => {
     const applicationPassword = typeof req.body?.applicationPassword === "string"
       ? stripAppPasswordSpaces(req.body.applicationPassword)
       : "";
@@ -134,8 +163,7 @@ export const ltbRoutes = (app: ExpressApp) => {
     return res.json({ status: "none", ltbLogin: null });
   });
 
-  app.get("/api/ltb/dev/status", (req: AuthenticatedRequest, res: Response) => {
-    if (refuseNonLocalDevRoute(req, res)) return;
+  app.get("/api/ltb/dev/status", localOnly, (req: AuthenticatedRequest, res: Response) => {
     const session = readLtbDevSession(req);
     return res.json({
       status: session?.ltbStatus ?? "none",
@@ -143,8 +171,7 @@ export const ltbRoutes = (app: ExpressApp) => {
     });
   });
 
-  app.post("/api/ltb/dev/connect", async (req: AuthenticatedRequest, res: Response) => {
-    if (refuseNonLocalDevRoute(req, res)) return;
+  app.post("/api/ltb/dev/connect", localOnly, connectLimit, async (req: AuthenticatedRequest, res: Response) => {
     const login = typeof req.body?.login === "string" ? req.body.login.trim() : "";
     if (!login) {
       return res.status(400).json({
@@ -163,24 +190,17 @@ export const ltbRoutes = (app: ExpressApp) => {
       });
     }
 
-    const existing = readLtbDevSession(req);
-    if (!reserveDevLtbRequest(res.locals.ltbSessionId, existing?.ltbPasswordRequestedAt)) {
+    const savePending = reserveDevLtbRequest(req);
+    if (!savePending) {
       return res.status(429).json({
         error: "rate_limited",
         message: "Wait a minute before requesting another application password.",
       });
     }
 
-    const pending: LtbDevSession = {
-      ltbLogin: login,
-      ltbStatus: "pending",
-      ltbAppPassword: null,
-      ltbPasswordRequestedAt: new Date().toISOString(),
-    };
-
     try {
       await requestLtbApplicationPassword(login);
-      writeLtbDevSession(res, pending);
+      if (!savePending(login)) return res.status(409).json({ message: "Connection changed. Reopen the import dialog." });
       return res.json({
         status: "accepted",
         ltbLogin: login,
@@ -201,8 +221,7 @@ export const ltbRoutes = (app: ExpressApp) => {
     }
   });
 
-  app.post("/api/ltb/dev/verify", async (req: AuthenticatedRequest, res: Response) => {
-    if (refuseNonLocalDevRoute(req, res)) return;
+  app.post("/api/ltb/dev/verify", localOnly, verifyLimit, async (req: AuthenticatedRequest, res: Response) => {
     const applicationPassword = typeof req.body?.applicationPassword === "string"
       ? stripAppPasswordSpaces(req.body.applicationPassword)
       : "";
@@ -248,23 +267,14 @@ export const ltbRoutes = (app: ExpressApp) => {
       });
     }
 
-    writeLtbDevSession(res, {
-      ...session,
-      ltbStatus: "connected",
-      ltbAppPassword,
-    });
+    if (!writeLtbDevSession(req, { ...session, ltbStatus: "connected", ltbAppPassword }, session)) {
+      return res.status(409).json({ message: "Connection changed. Reopen the import dialog." });
+    }
     return res.json({ status: "connected", ltbLogin: session.ltbLogin });
   });
 
-  app.delete("/api/ltb/dev/disconnect", (req: AuthenticatedRequest, res: Response) => {
-    if (refuseNonLocalDevRoute(req, res)) return;
-    writeLtbDevSession(res, null);
+  app.delete("/api/ltb/dev/disconnect", localOnly, (req: AuthenticatedRequest, res: Response) => {
+    writeLtbDevSession(req, null);
     return res.json({ status: "none", ltbLogin: null });
   });
 };
-
-function refuseNonLocalDevRoute(req: AuthenticatedRequest, res: Response): boolean {
-  if (isLocalToolboxRequest(req)) return false;
-  res.status(404).json({ error: "not_found" });
-  return true;
-}

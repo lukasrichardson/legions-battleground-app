@@ -35,7 +35,7 @@ export default function decksController(app: ExpressApp) {
 
     const session = readLtbDevSession(req);
     return res.json(await loadOwnedToolboxDeck(id, session, () => {
-      if (session) writeLtbDevSession(res, { ...session, ltbStatus: "invalid" });
+      if (session) writeLtbDevSession(req, { ...session, ltbStatus: "invalid", ltbAppPassword: null }, session);
     }));
   });
 

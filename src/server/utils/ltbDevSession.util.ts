@@ -1,75 +1,90 @@
-import { Request, Response } from "express";
-import { LtbAppPassword, LtbLinkStatus } from "../../shared/interfaces/LtbUser";
+import type { Request } from "express";
+import type { LtbUserDocument } from "../../shared/interfaces/LtbUser";
 
-const COOKIE_NAME = "ltb_dev";
+const SESSION_MS = 30 * 60_000;
+const COOLDOWN_MS = 60_000;
 
-export interface LtbDevSession {
-  ltbLogin: string | null;
-  ltbStatus: LtbLinkStatus | null;
-  ltbAppPassword: LtbAppPassword | null;
-  ltbPasswordRequestedAt: string | null;
+type LtbDevSession = Pick<LtbUserDocument, "ltbLogin" | "ltbStatus" | "ltbAppPassword">;
+interface Entry {
+  link: LtbDevSession | null;
+  retryAt: number;
+  expiresAt: number;
+  timer: ReturnType<typeof setTimeout>;
 }
 
-type SignedRequest = Request & { signedCookies?: Record<string, string | false> };
-
-export function devLtbSessionEnabled(): boolean {
-  return process.env.NODE_ENV === "development";
-}
+// Only an opaque ID lives in the cookie. Local links expire on timeout or server restart.
+const sessions = new Map<string, Entry>();
 
 export function isLocalToolboxRequest(req: Request): boolean {
-  return devLtbSessionEnabled()
+  return process.env.NODE_ENV === "development"
     && ["localhost", "127.0.0.1", "[::1]"].includes(req.hostname)
     && ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(req.socket.remoteAddress ?? "");
 }
 
-function isAppPassword(value: unknown): value is LtbAppPassword {
-  if (!value || typeof value !== "object") return false;
-  const password = value as LtbAppPassword;
-  return typeof password.ciphertext === "string"
-    && typeof password.iv === "string"
-    && typeof password.tag === "string";
+export function devSessionId(req: Request): string | undefined {
+  if (!isLocalToolboxRequest(req)) return;
+  const id = req.signedCookies?.ltb_dev_session;
+  return typeof id === "string" && id ? id : undefined;
+}
+
+// A sleeping laptop can delay timers. Check the deadline on access as well.
+function currentSession(id: string) {
+  const entry = sessions.get(id);
+  if (entry && entry.expiresAt <= Date.now()) entry.link = null;
+  return entry;
+}
+
+function store(id: string, link: LtbDevSession | null, retryAt: number, expiresAt = Date.now() + SESSION_MS) {
+  clearTimeout(sessions.get(id)?.timer);
+  const now = Date.now();
+  if (expiresAt <= now) link = null;
+  const lifetime = (link ? expiresAt : retryAt) - now;
+  if (lifetime <= 0) {
+    sessions.delete(id);
+    return;
+  }
+  // A resend can be in flight when the previous link expires. Keep only its reservation.
+  function expire() {
+    entry.link = null;
+    const remaining = retryAt - Date.now();
+    if (remaining > 0) entry.timer = setTimeout(expire, remaining).unref();
+    else sessions.delete(id);
+  }
+  // A fresh reference doubles as a version check on async results.
+  const entry: Entry = { link: link && { ...link }, retryAt, expiresAt, timer: setTimeout(expire, lifetime).unref() };
+  sessions.set(id, entry);
+  return entry;
 }
 
 export function readLtbDevSession(req: Request): LtbDevSession | null {
-  if (!isLocalToolboxRequest(req)) return null;
-  const raw = (req as SignedRequest).signedCookies?.[COOKIE_NAME];
-  if (!raw || typeof raw !== "string") return null;
-  try {
-    const parsed = JSON.parse(raw) as Partial<LtbDevSession>;
-    const status = parsed.ltbStatus;
-    return {
-      ltbLogin: typeof parsed.ltbLogin === "string" ? parsed.ltbLogin : null,
-      ltbStatus: status === "pending" || status === "connected" || status === "invalid" ? status : null,
-      ltbAppPassword: isAppPassword(parsed.ltbAppPassword) ? parsed.ltbAppPassword : null,
-      ltbPasswordRequestedAt: typeof parsed.ltbPasswordRequestedAt === "string" ? parsed.ltbPasswordRequestedAt : null,
-    };
-  } catch {
-    return null;
-  }
+  const id = devSessionId(req);
+  return id ? currentSession(id)?.link ?? null : null;
 }
 
-export function writeLtbDevSession(res: Response, session: LtbDevSession | null) {
-  if (!devLtbSessionEnabled()) return;
-  if (!session) {
-    res.clearCookie(COOKIE_NAME, { path: "/" });
-    return;
-  }
-  res.cookie(COOKIE_NAME, JSON.stringify(session), {
-    httpOnly: true,
-    sameSite: "lax",
-    signed: true,
-    path: "/",
-  });
-}
-
-// A cookie alone cannot serialize concurrent requests from the same browser.
-const cooldowns = new Map<string, number>();
-export function reserveDevLtbRequest(sessionId: string, previous: string | null | undefined): boolean {
+// Reserve before calling Toolbox. Only the current reservation can switch the login.
+export function reserveDevLtbRequest(req: Request) {
+  const id = devSessionId(req);
+  if (!id) return null;
+  const existing = sessions.get(id);
   const now = Date.now();
-  for (const [key, until] of cooldowns) {
-    if (until <= now) cooldowns.delete(key);
-  }
-  if (!sessionId || cooldowns.has(sessionId) || (previous && now - Date.parse(previous) < 60_000)) return false;
-  cooldowns.set(sessionId, now + 60_000);
+  if (existing && existing.retryAt > now) return null;
+
+  const retryAt = now + COOLDOWN_MS;
+  const reservation = store(id, existing?.link ?? null, retryAt, existing?.expiresAt);
+  if (!reservation) return null;
+  return (login: string) => {
+    if (sessions.get(id) !== reservation) return false;
+    store(id, { ltbLogin: login, ltbStatus: "pending", ltbAppPassword: null }, retryAt);
+    return true;
+  };
+}
+
+// Never let delayed verification or preview results overwrite a newer link.
+export function writeLtbDevSession(req: Request, link: LtbDevSession | null, expected?: LtbDevSession): boolean {
+  const id = devSessionId(req);
+  if (!id) return false;
+  const current = currentSession(id);
+  if (!current || (link && current.link !== expected)) return false;
+  store(id, link, current.retryAt);
   return true;
 }

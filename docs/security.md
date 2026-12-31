@@ -25,3 +25,7 @@ Configure these values on the Battleground server only.
 Keep secrets out of source control and client bundles. Never log application passwords, shared keys or authorization headers. The server encrypts application passwords at rest and decrypts them to fetch owned decks. Public catalogue and card image requests need no Toolbox credentials.
 
 In development, the [classic localhost panel](http://localhost:3000/?ui=classic) lets a signed-out tester connect Toolbox and preview owned decks. Both the hostname and peer address must be local. `GET /api/csrf` issues a separate session token valid only for `POST /api/ltb/dev/connect`, `POST /api/ltb/dev/verify` and `DELETE /api/ltb/dev/disconnect`. Saving decks and other application writes require a Battleground login.
+
+The localhost browser stores only an opaque signed session ID for Toolbox. The development server keeps the link and encrypted password in memory for 30 minutes after a connection update. Disconnect removes the credentials immediately. Restarting the server clears all local links.
+
+Each server process limits Toolbox connection requests to 10 and verification attempts to 5 per minute, keyed by the authenticated account or the localhost panel session. These limits are independent of the one-minute email cooldown. The signed-in email cooldown persists in MongoDB across restarts and disconnects.
