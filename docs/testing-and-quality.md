@@ -6,7 +6,7 @@
 npm run check
 ```
 
-`check` runs lint with zero warnings allowed, both TypeScript checks, and all Vitest tests. GitHub Actions runs this command and the separate browser suite on pull requests targeting `master` or `develop` and on pushes to `master`. The quality check needs no database or OAuth credentials.
+`check` runs lint with zero warnings allowed, both TypeScript checks, and all Vitest tests. GitHub Actions runs these checks, the production build and the browser suite on pushes and pull requests to `master` and `develop`. The quality check needs no database or OAuth credentials.
 
 Use the patched Node 24 release in `.nvmrc`. CI also runs `npm run audit:dependencies` against the complete dependency graph. ESLint uses `eslint.config.mjs`; generated build/test output is excluded there.
 

@@ -113,7 +113,7 @@ docker run -p 3000:3000 --env-file .env legions-battleground
 
 ## Quality checks
 
-Run `npm run check` for lint (zero warnings), client/server type checks, and unit/API contract tests. CI runs this command and the browser suite on pull requests targeting `master` or `develop` and on pushes to `master`.
+Run `npm run check` for lint (zero warnings), client/server type checks, and unit/API contract tests. GitHub Actions runs these checks, the production build and the browser suite on pushes and pull requests to `master` and `develop`.
 
 ```bash
 npm run lint
